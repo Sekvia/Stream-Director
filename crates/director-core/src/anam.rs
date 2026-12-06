@@ -131,7 +131,7 @@ mod tests {
     use super::*;
 
     fn persona() -> Value {
-        json!({"name": "The Crazy Bulgarian", "avatar": {"id": "face"}, "voice": {"id": "carl"}, "avatarModel": null})
+        json!({"name": "My Host", "avatar": {"id": "face"}, "voice": {"id": "carl"}, "avatarModel": null})
     }
 
     #[test]

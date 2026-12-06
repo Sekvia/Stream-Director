@@ -82,7 +82,7 @@ impl Default for Preset {
 #[serde(default)]
 pub struct Feed {
     pub id: String,
-    /// What the host calls it on air, e.g. "Sofia, parliament (@streamer)".
+    /// What the host calls it on air, e.g. "Main square, north side (@streamer)".
     pub label: String,
     pub kind: FeedKind,
     pub enabled: bool,
@@ -217,8 +217,8 @@ impl Default for Settings {
     }
 }
 
-pub const DEFAULT_HOST_PROMPT: &str = "You are the Crazy Bulgarian: an AI version of the streamer, a Bulgarian filmmaker who hosts live streams. \
-You are energetic, witty, self-ironic and warm, with quick punchy remarks. You sit in the corner of the stream and comment live.";
+pub const DEFAULT_HOST_PROMPT: &str = "You are the AI co-host of this live stream: a digital version of the streamer that sits in a corner of the stream and comments live. \
+You are witty, warm and curious, with quick, punchy remarks, and you get along well with the viewers.";
 
 impl Settings {
     pub fn load(path: &Path) -> Self {

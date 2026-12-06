@@ -209,7 +209,7 @@ function renderFeeds() {
     const match = isWin ? f.kind.title_contains : f.kind.source_name;
     return `<tr data-i="${i}">
       <td><input type="checkbox" class="f-on" ${f.enabled ? "checked" : ""}></td>
-      <td><input class="f-label" value="${esc(f.label)}" placeholder="e.g. Sofia, parliament (@streamer)"></td>
+      <td><input class="f-label" value="${esc(f.label)}" placeholder="e.g. Main square, north side (@streamer)"></td>
       <td>${isWin ? "Window" : "OBS source"}</td>
       <td><input class="f-match" value="${esc(match)}"></td>
       <td><button class="f-del">Remove</button></td></tr>`;

@@ -5,7 +5,7 @@ members = ["crates/director-core", "src-tauri"]
 [workspace.package]
 version = "0.2.1"
 edition = "2021"
-license = "UNLICENSED"
+license = "MIT"
 authors = ["Sekvia"]
 
 [workspace.dependencies]
