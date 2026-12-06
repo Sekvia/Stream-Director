@@ -277,7 +277,7 @@ preset with **Look at: Feeds**, like *Protest multi-view*:
 
 1. Open each stream in its **own browser window** and arrange them on screen (trim the page so mostly the video shows).
 2. **Feeds** tab › **Add a window** › click each window. Give each a **label** the host will use on air, e.g.
-   *Main square, north side (@streamer)*. A window is found by a piece of its **title**, so keep a unique word in it.
+   *Main square, north side (`@streamer`)*. A window is found by a piece of its **title**, so keep a unique word in it.
    You can also add an **OBS source** by name instead of a window.
 3. **Save feeds**.
 

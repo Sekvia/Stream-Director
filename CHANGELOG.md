@@ -5,7 +5,7 @@ GitHub release, so write it for users.
 
 ## 0.3.2
 
-- YouTube: enter your channel once (e.g. @yourchannel) instead of a new video link every stream. When you press Start, the app finds your live stream by itself, waits if you're not live yet, and follows you to your next stream.
+- YouTube: enter your channel once (e.g. `@yourchannel`) instead of a new video link every stream. When you press Start, the app finds your live stream by itself, waits if you're not live yet, and follows you to your next stream.
 - Chat tick boxes on the Live tab: choose which chats to read this stream (YouTube, Twitch, Kick). A platform that's switched off isn't contacted at all.
 - YouTube chat is checked every 10 seconds, so the free API quota lasts about 5.5 hours of streaming a day. The log shows the numbers.
 
