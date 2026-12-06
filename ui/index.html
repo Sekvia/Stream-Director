@@ -20,6 +20,10 @@
 </header>
 
 <main>
+  <div id="updateBanner" class="update hidden">
+    <div><b id="updTitle">Update available</b><div id="updNotes" class="notes"></div><div id="updState" class="muted"></div></div>
+    <div class="actions"><button id="updInstall" class="primary">Install and restart</button><button id="updLater">Later</button></div>
+  </div>
   <!-- LIVE -->
   <section id="tab-live" class="panel active">
     <div class="controls">
@@ -174,6 +178,14 @@
         <label class="field">Port <input name="obs.port" type="number" /></label>
         <label class="field">Overlay server port <input name="server_port" type="number" /></label>
       </div>
+      <h3>Updates</h3>
+      <div class="row">
+        <span>Installed version: <b id="curVersion">?</b></span>
+        <button type="button" id="checkUpdate">Check for updates</button>
+        <span id="updResult" class="muted"></span>
+      </div>
+      <p class="help">Stream Director checks for new versions when it starts and every 6 hours, and asks before installing.
+        Updates are signed and checked before they're installed; your settings and keys are kept.</p>
       <div class="row">
         <button class="primary" type="submit">Save settings</button>
         <button type="button" id="openLogs">Open log folder</button>

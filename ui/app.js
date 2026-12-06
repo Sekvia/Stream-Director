@@ -344,11 +344,55 @@ async function renderOverlayUrls() {
   }));
 }
 
+// ------------------------------------------------------------------ updates
+let pendingUpdate = null;
+function showUpdate(info) {
+  pendingUpdate = info;
+  $("#updTitle").textContent = `Update available: v${info.version} (you have v${info.current})`;
+  $("#updNotes").textContent = info.notes || "";
+  $("#updState").textContent = "";
+  $("#updInstall").disabled = false;
+  $("#updateBanner").classList.remove("hidden");
+}
+listen("update-available", ({ payload }) => {
+  if (sessionStorage.getItem("skipUpdate") === payload.version) return;
+  showUpdate(payload);
+});
+listen("update-progress", ({ payload: p }) => {
+  if (p.done) { $("#updState").textContent = "Installing… Stream Director will restart."; return; }
+  const mb = (n) => (n / 1048576).toFixed(1);
+  $("#updState").textContent = p.total ? `Downloading ${mb(p.downloaded)} / ${mb(p.total)} MB` : `Downloading ${mb(p.downloaded)} MB`;
+});
+$("#updLater").addEventListener("click", () => {
+  if (pendingUpdate) sessionStorage.setItem("skipUpdate", pendingUpdate.version);
+  $("#updateBanner").classList.add("hidden");
+});
+$("#updInstall").addEventListener("click", async () => {
+  if (status.running) { toast("Stop the director before updating, so your stream isn't interrupted.", true); return; }
+  $("#updInstall").disabled = true;
+  $("#updState").textContent = "Starting download…";
+  try { await invoke("install_update"); }
+  catch (e) { $("#updState").textContent = String(e); $("#updInstall").disabled = false; }
+});
+$("#checkUpdate").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  $("#updResult").textContent = "Checking…";
+  try {
+    const info = await invoke("check_update");
+    if (info) { $("#updResult").textContent = `v${info.version} is available.`; showUpdate(info); }
+    else $("#updResult").textContent = "You have the latest version.";
+  } catch (err) {
+    $("#updResult").textContent = "Couldn't check: " + err;
+  }
+  e.target.disabled = false;
+});
+
 // ------------------------------------------------------------------ boot
 (async () => {
   try {
     const v = await window.__TAURI__.app.getVersion();
     $(".brand").insertAdjacentHTML("beforeend", ` <span class="muted" style="font-weight:400;font-size:12px">v${esc(v)}</span>`);
+    $("#curVersion").textContent = "v" + v;
   } catch {}
   S = await call("get_settings");
   status = await call("status");

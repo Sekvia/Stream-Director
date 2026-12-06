@@ -68,9 +68,20 @@ The host never talks over itself, and when there's genuinely nothing worth sayin
 
 ## Install
 
-There is no downloadable installer yet; you build it once on your PC (it takes a while the first time, then it's quick).
+Download the latest installer from the [Releases page](https://github.com/Sekvia/stream-director/releases/latest)
+(`StreamDirector_<version>_x64-setup.exe`) and run it.
 
-1. **Install the build tools** (one time, 20–40 minutes, mostly waiting). In a terminal:
+Windows SmartScreen may say *"Windows protected your PC"* because the installer isn't signed with a paid
+code-signing certificate: click **More info › Run anyway**.
+
+**Updates are automatic:** the app checks for new versions when it starts and every 6 hours, shows what's new, and
+installs with one click (only while the director is stopped, so a stream is never interrupted). Updates are
+cryptographically signed and checked before they're installed. Your settings, presets and keys are kept.
+You can also check manually in Settings › Updates.
+
+### Build it yourself (optional)
+
+1. Install the build tools (one time, 20–40 minutes, mostly waiting). In a terminal:
    ```
    winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
    winget install --id Rustlang.Rustup -e
@@ -80,12 +91,9 @@ There is no downloadable installer yet; you build it once on your PC (it takes a
    rustup default stable-msvc
    cargo install tauri-cli --version "^2" --locked
    ```
-2. **Get the code:** `git clone https://github.com/Sekvia/stream-director`
-3. **Build:** double-click `scripts\build.bat`. It pulls the latest version from GitHub, builds, and opens the folder
-   with the installer (`target\release\bundle\nsis`). Run the installer.
-
-To update later, quit the app (tray icon › Quit), run `scripts\build.bat` again and install over the old version.
-Your settings, presets and keys are kept. The version is shown next to the app's name.
+2. `git clone https://github.com/Sekvia/stream-director`
+3. Double-click `scripts\build.bat`. It pulls the latest code, builds, and opens the folder with the installer
+   (`target\release\bundle\nsis`).
 
 ## First-time setup
 
@@ -374,10 +382,28 @@ Development builds read `SD_CLAUDE_URL` and `SD_SECRET_<NAME>` environment varia
 New decision rules are added as a new `Algorithm` in `crates/director-core/src/config.rs` and a branch in
 `crates/director-core/src/algorithm.rs`, which is a pure function with its own tests.
 
+### Releases (maintainers)
+
+Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) on a
+Windows runner when a version tag is pushed:
+
+1. Bump the version in `Cargo.toml` (`[workspace.package]`) and `src-tauri/tauri.conf.json`.
+2. Commit, then create an **annotated** tag whose message is the release notes users see in the app:
+   `git tag -a v0.3.0 -m "What's new: ..."` and `git push origin main v0.3.0`.
+3. The workflow runs the tests, builds the installer, signs it, and publishes a GitHub release with the installer
+   and `latest.json` (the manifest the app's updater reads).
+
+Signing: updates are signed with a private key whose public half is in `src-tauri/tauri.conf.json`
+(`plugins.updater.pubkey`). The private key and its password are repository secrets
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep a backup of both: without them, installed
+copies can't verify new updates and users would have to reinstall manually. Local builds (`scripts\build.bat`) don't
+need the key; they just don't produce update files.
+
+Every push to `main` also runs the engine tests ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
 ### Roadmap
 
 - Kick chat
-- One-click updates (signed, via GitHub releases)
 - Captions overlay for what the host says
 - OBS actions triggered by the host (switch scenes, show lower thirds)
 - Memory that carries over between streams

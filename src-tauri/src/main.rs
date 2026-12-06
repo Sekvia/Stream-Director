@@ -125,6 +125,89 @@ fn log_path(app: AppHandle) -> String {
 }
 
 // ------------------------------------------------------------------------------------------------
+// Updates: signed releases from GitHub (see .github/workflows/release.yml)
+
+#[derive(Serialize, Clone)]
+struct UpdateInfo {
+    version: String,
+    current: String,
+    notes: String,
+}
+
+async fn find_update(app: &AppHandle) -> anyhow::Result<Option<UpdateInfo>> {
+    use tauri_plugin_updater::UpdaterExt;
+    Ok(app.updater()?.check().await?.map(|u| UpdateInfo {
+        version: u.version.clone(),
+        current: u.current_version.clone(),
+        notes: u.body.clone().unwrap_or_default(),
+    }))
+}
+
+#[tauri::command]
+async fn check_update(app: AppHandle) -> CmdResult<Option<UpdateInfo>> {
+    find_update(&app).await.map_err(err)
+}
+
+#[derive(Serialize, Clone)]
+struct UpdateProgress {
+    downloaded: u64,
+    total: Option<u64>,
+    done: bool,
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    use tauri_plugin_updater::UpdaterExt;
+    if state.director.is_running() {
+        return Err("Stop the director before updating, so your stream isn't interrupted.".into());
+    }
+    let director = state.director.clone();
+    let updater = app
+        .updater_builder()
+        // On Windows the app closes itself to run the installer, which then restarts it.
+        .on_before_exit(move || director.stop())
+        .build()
+        .map_err(err)?;
+    let update = updater.check().await.map_err(err)?.ok_or("You already have the latest version.")?;
+    tracing::info!("Installing update {}", update.version);
+    let mut downloaded = 0u64;
+    let progress = app.clone();
+    let finished = app.clone();
+    update
+        .download_and_install(
+            move |chunk, total| {
+                downloaded += chunk as u64;
+                let _ = progress.emit("update-progress", UpdateProgress { downloaded, total, done: false });
+            },
+            move || {
+                let _ = finished.emit("update-progress", UpdateProgress { downloaded: 0, total: None, done: true });
+            },
+        )
+        .await
+        .map_err(err)?;
+    // Reached on other platforms; on Windows the installer has already taken over.
+    app.restart();
+}
+
+/// Checks for updates shortly after start and then every 6 hours, and tells the control panel.
+fn spawn_update_checks(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        loop {
+            match find_update(&app).await {
+                Ok(Some(info)) => {
+                    tracing::info!("Update available: {}", info.version);
+                    let _ = app.emit("update-available", info);
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!("Update check failed: {e:#}"),
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+        }
+    });
+}
+
+// ------------------------------------------------------------------------------------------------
 
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -162,6 +245,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
             setup_logging(&handle);
@@ -237,6 +321,7 @@ fn main() {
                 .build(app)?;
 
             app.manage(AppState { director });
+            spawn_update_checks(handle.clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -262,6 +347,8 @@ fn main() {
             test_anam,
             list_windows,
             log_path,
+            check_update,
+            install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Stream Director");

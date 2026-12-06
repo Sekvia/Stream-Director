@@ -80,6 +80,10 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #4a5266
 .result.error { border-color: var(--err); color: #ffb4b4; }
 .urlrow { display: grid; grid-template-columns: 150px 1fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
 .urlrow input { font-family: Consolas, monospace; font-size: 12px; }
+.update { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start;
+  background: #1d2a40; border: 1px solid #2f4a75; border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; }
+.update .notes { white-space: pre-wrap; color: #c9d6ee; font-size: 13px; margin-top: 4px; max-height: 120px; overflow-y: auto; }
+.update .actions { display: flex; gap: 8px; flex-shrink: 0; }
 .hidden { display: none !important; }
 .toast { position: fixed; right: 18px; bottom: 18px; background: #2b3242; color: #fff; padding: 10px 14px; border-radius: 9px; max-width: 460px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
 .toast.error { background: #6b1f25; }
