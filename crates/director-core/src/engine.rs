@@ -368,6 +368,8 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
     let mut restart_session_at: Option<f64> = None;
     let mut last_status = -10.0_f64;
     let mut clock = SessionClock::default();
+    // The avatar can't speak until its session is live; lines wait for it (not in test mode).
+    let mut avatar_live = false;
     let (conc_tx, mut conc_rx) = mpsc::unbounded_channel::<Option<u32>>();
     let mut concurrency_asked = false;
 
@@ -406,8 +408,10 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                         || new.feeds != settings.feeds
                         || new.obs != settings.obs;
                     if new.dry_run != settings.dry_run {
+                        avatar_live = false;
                         inner.set_session(if new.dry_run { None } else { Some(new.mic_mode) });
                     } else if !new.dry_run && new.mic_mode != settings.mic_mode {
+                        avatar_live = false;
                         inner.set_session(Some(new.mic_mode));
                     }
                     if new_preset.id != preset.id {
@@ -437,11 +441,13 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     OverlayEvent::SessionStarted => {
                         let handover = matches!(clock.phase, crate::session::Phase::Swapping { .. });
                         restart_session_at = None;
+                        avatar_live = true;
                         clock.on_started(now());
                         inner.update_status(|st| st.avatar_live = true);
                         inner.log(LogLevel::Info, if handover { "Switched to a fresh avatar session".into() } else { "Avatar is live".into() });
                     }
                     OverlayEvent::SessionEnded { reason } => {
+                        avatar_live = false;
                         inner.update_status(|st| st.avatar_live = false);
                         if let Some(limit) = clock.on_ended(now(), &settings) {
                             inner.log(LogLevel::Info, format!("Detected your plan's session length: {} minutes", (limit / 60.0).round()));
@@ -551,6 +557,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                 if let Some(at) = restart_session_at {
                     if t >= at {
                         restart_session_at = None;
+                        avatar_live = false;
                         inner.set_session(Some(settings.mic_mode));
                     }
                 }
@@ -586,6 +593,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                             if let Some(sp) = speaking.as_mut() {
                                 sp.overlay_done = true;
                             }
+                            avatar_live = false;
                             inner.set_session(Some(settings.mic_mode));
                         }
                         Some(ClockAction::Cancel) => {
@@ -639,7 +647,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     spawn_summary(inner.clone(), req, summary_tx.clone());
                 }
 
-                if quiet || t < pause_until || speaking.is_some() || (!settings.dry_run && clock.holds_lines()) {
+                if quiet || t < pause_until || speaking.is_some() || (!settings.dry_run && (!avatar_live || clock.holds_lines())) {
                     continue;
                 }
 

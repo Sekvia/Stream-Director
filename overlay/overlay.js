@@ -26,6 +26,7 @@
   let starting = false;
   let wantedMic = null; // null = no session wanted
   const streams = new Map(); // line id -> { stream, chain }
+  const readyClients = new WeakSet(); // clients whose session is live (can speak)
   let currentLineId = null;
   const seenUserMessages = new Set();
 
@@ -98,6 +99,7 @@
 
     c.addListener(AnamEvent.SESSION_READY, () => {
       sessionReady = true;
+      readyClients.add(c);
       if (isActive()) { debug("avatar live"); send({ type: "session_started" }); }
       checkPendingReady();
     });
@@ -258,9 +260,17 @@
   // ---------------------------------------------------------------- Speaking
   function sayStart(id) {
     const client = active().client;
-    if (!client) { send({ type: "speech_done", id }); return; }
+    // Not live yet (still starting): skip the line instead of erroring.
+    if (!client || !readyClients.has(client)) { debug("skipped a line: avatar not live yet"); send({ type: "speech_done", id }); return; }
     currentLineId = id;
-    const stream = client.createTalkMessageStream(id);
+    let stream;
+    try {
+      stream = client.createTalkMessageStream(id);
+    } catch (e) {
+      debug("could not start line: " + e);
+      send({ type: "speech_done", id });
+      return;
+    }
     streams.set(id, { stream, chain: Promise.resolve() });
   }
 

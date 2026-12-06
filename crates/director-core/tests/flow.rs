@@ -183,10 +183,13 @@ async fn live_flow_with_fake_claude_and_overlay() {
     let cmd = next_cmd(&mut ws, Duration::from_secs(3)).await.expect("start_session");
     assert_eq!(cmd["type"], "start_session");
     assert_eq!(cmd["mic"], false);
+
+    // 0) Nothing is spoken while the avatar is still starting.
+    d.say("Welcome everyone".into());
+    assert!(next_cmd(&mut ws, Duration::from_millis(1200)).await.is_none(), "must wait for the avatar to be live");
     send(&mut ws, serde_json::json!({"type": "session_started"})).await;
 
-    // 1) A manual line streams to the overlay, cleaned of markdown.
-    d.say("Welcome everyone".into());
+    // 1) Once live, the waiting line streams to the overlay, cleaned of markdown.
     let (id, text) = read_line(&mut ws).await;
     assert_eq!(text, "Hello chat, nice to see you!");
 

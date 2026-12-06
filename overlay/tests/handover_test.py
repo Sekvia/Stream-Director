@@ -15,9 +15,9 @@ window.anam = {
     const c = { token, opts, stopped: false, talks: [], videoId: null,
       addListener(ev, fn) { (l[ev] ||= []).push(fn); },
       emit(ev, ...a) { (l[ev] || []).forEach(f => f(...a)); },
-      async streamToVideoElement(id) { c.videoId = id; setTimeout(() => { c.emit('SESSION_READY', 's'); c.emit('VIDEO_PLAY_STARTED'); }, 50); },
+      async streamToVideoElement(id) { c.videoId = id; setTimeout(() => { c.ready = true; c.emit('SESSION_READY', 's'); c.emit('VIDEO_PLAY_STARTED'); }, 50); },
       async stopStreaming() { c.stopped = true; setTimeout(() => c.emit('CONNECTION_CLOSED', 'CONNECTION_CLOSED_CODE_NORMAL'), 10); },
-      createTalkMessageStream(id) { const s = { id, chunks: [], active: true, isActive() { return this.active; },
+      createTalkMessageStream(id) { if (!c.ready) throw new Error('Failed to start talk message stream: session is not started.'); const s = { id, chunks: [], active: true, isActive() { return this.active; },
         async streamMessageChunk(t) { this.chunks.push(t); }, async endMessage() { this.active = false; } }; c.talks.push(s); return s; },
       interruptPersona() {},
     };
@@ -63,6 +63,17 @@ with sync_playwright() as p:
     def client(i, expr): return pg.evaluate(f"window.__clients[{i}].{expr}")
 
     assert types() == ["hello"], types()
+    # A line that arrives while the avatar is still starting is skipped, not an error.
+    server["ws"].send(json.dumps({"type": "start_session", "mic": False}))
+    server["ws"].send(json.dumps({"type": "say_start", "id": "early"}))
+    pg.wait_for_timeout(250)
+    assert {"type": "speech_done", "id": "early"} in received, received
+    assert not any(m["type"] == "error" for m in received), received
+    print("0 line before the avatar is live is skipped: ok")
+    received.clear()
+    cmd({"type": "stop_session"}, 200)
+    received.clear()
+    pg.evaluate("window.__clients = []")
     cmd({"type": "start_session", "mic": False})
     assert "session_started" in types(), types()
     assert client(0, "videoId") == "avA" and client(0, "opts.disableInputAudio") is True
