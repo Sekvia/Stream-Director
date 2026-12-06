@@ -67,13 +67,28 @@ async fn read_line(ws: &mut Ws) -> (String, String) {
     (id, text)
 }
 
+/// One fake Claude server for the whole test run, on its own thread, so it outlives every test
+/// (tests run in parallel and share the SD_CLAUDE_URL environment variable).
+fn fake_claude_port() -> u16 {
+    static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *PORT.get_or_init(|| {
+        let std_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = std_listener.local_addr().unwrap().port();
+        std_listener.set_nonblocking(true).unwrap();
+        std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(std_listener).unwrap();
+                let app = Router::new().route("/v1/messages", post(mock_claude));
+                axum::serve(listener, app).await.unwrap();
+            })
+        });
+        port
+    })
+}
+
 /// Fake Claude + director with a fake overlay connected. `tweak` adjusts the settings.
 async fn setup(tweak: impl FnOnce(&mut Settings)) -> (Director, Ws, std::path::PathBuf) {
-    let claude_port = free_port();
-    let app = Router::new().route("/v1/messages", post(mock_claude));
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", claude_port)).await.unwrap();
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    // Each test sets the same values, so running tests in parallel is fine.
+    let claude_port = fake_claude_port();
     std::env::set_var("SD_CLAUDE_URL", format!("http://127.0.0.1:{claude_port}/v1/messages"));
     std::env::set_var("SD_SECRET_ANTHROPIC_API_KEY", "test-key");
     std::env::set_var("SD_SECRET_ANAM_API_KEY", "test-anam");

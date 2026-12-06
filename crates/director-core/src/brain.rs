@@ -56,6 +56,11 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
     } else {
         "Never use brackets, tags, asterisks, emoji or stage directions."
     };
+    let self_view = if p.look_at == crate::config::LookTarget::ObsProgram {
+        "\n- You can see yourself: your own live avatar is part of the stream picture, usually a person cut out or framed in a corner. That is you. Never describe, mention or react to it."
+    } else {
+        ""
+    };
     format!(
         "{host}\n\n# THIS STREAM\n{style}\n\n# HOW YOU SPEAK\n\
 - Everything you write is spoken aloud by your avatar, live, right now. Write only the words to say.\n\
@@ -68,7 +73,7 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
 - Don't repeat what you said recently; move the conversation forward.\n\
 - Address chatters by their name when you answer them. Ignore spam and anything hateful; never repeat slurs.\n\
 - Only state what you can see or know; never invent names, numbers or events, and attribute claims from chat (\"chat says...\"). Don't announce that you can't confirm things; just leave out what you don't know.\n\
-- If there is genuinely nothing worth saying, reply with exactly {skip}",
+- If there is genuinely nothing worth saying, reply with exactly {skip}{self_view}",
         host = s.host_prompt.trim(),
         style = p.style_prompt.trim(),
         lang = language_name(&s.language),
@@ -76,6 +81,7 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
         aim = (p.max_words * 2 / 3).max(8),
         cues = cues,
         skip = SKIP_TOKEN,
+        self_view = self_view,
     )
 }
 
@@ -298,6 +304,10 @@ mod tests {
         assert!(sys.contains("Bulgarian"));
         assert!(sys.contains("45 words"));
         assert!(sys.contains(SKIP_TOKEN));
+        // The protest preset watches separate windows, where the avatar isn't visible.
+        assert!(!sys.contains("You can see yourself"));
+        let gaming = builtin_presets().into_iter().find(|p| p.id == "gaming").unwrap();
+        assert!(system_prompt(&s, &gaming).contains("You can see yourself"));
 
         let chat = ChatMessage { id: 1, platform: Platform::Youtube, author: "Ivan".into(), text: "that's Sofia".into(), at: 1.0 };
         let line = SaidLine { at: 0.0, source: LineSource::Screen, text: "Big crowd on feed two".into() };

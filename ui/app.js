@@ -346,6 +346,10 @@ async function renderOverlayUrls() {
 
 // ------------------------------------------------------------------ boot
 (async () => {
+  try {
+    const v = await window.__TAURI__.app.getVersion();
+    $(".brand").insertAdjacentHTML("beforeend", ` <span class="muted" style="font-weight:400;font-size:12px">v${esc(v)}</span>`);
+  } catch {}
   S = await call("get_settings");
   status = await call("status");
   renderStatus();
