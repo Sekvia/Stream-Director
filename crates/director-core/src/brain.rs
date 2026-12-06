@@ -59,7 +59,7 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
     format!(
         "{host}\n\n# THIS STREAM\n{style}\n\n# HOW YOU SPEAK\n\
 - Everything you write is spoken aloud by your avatar, live, right now. Write only the words to say.\n\
-- Speak {lang}. Aim for about {aim} words, never more than {words}. One or two short sentences. No lists, no markdown.\n\
+- Speak {lang}. Aim for about {aim} words, never more than {words} words. One or two short sentences. No lists, no markdown.\n\
 - {cues}\n\
 - Talk to the viewers, not about \"the screenshot\" or \"the image\". Say \"on the left feed\" or use the feed's label instead.\n\
 - Sound like a person, not a template: vary how you start every line. Don't open with \"Chat,\", \"Alright\", \"Okay\" or \"So\", and don't reuse phrases from your recent lines.\n\
