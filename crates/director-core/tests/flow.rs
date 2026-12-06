@@ -1,0 +1,155 @@
+//! End-to-end test of the live flow with a fake Claude server and a fake overlay:
+//! start -> avatar session requested -> manual line streamed to the overlay -> speech done ->
+//! a "[SKIP]" reply says nothing -> next line works -> stop.
+
+use axum::routing::post;
+use axum::Router;
+use director_core::config::{LookTarget, Settings};
+use director_core::Director;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
+use std::time::Duration;
+use tokio_tungstenite::tungstenite::Message;
+
+fn sse(text_pieces: &[&str]) -> String {
+    let mut out = String::from("event: message_start\ndata: {\"type\":\"message_start\"}\n\n");
+    for p in text_pieces {
+        let ev = serde_json::json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": p}});
+        out.push_str(&format!("event: content_block_delta\ndata: {ev}\n\n"));
+    }
+    out.push_str("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
+    out
+}
+
+async fn mock_claude(body: String) -> ([(axum::http::HeaderName, &'static str); 1], String) {
+    let reply = if body.contains("SKIPTEST") {
+        sse(&["[SK", "IP]"])
+    } else {
+        sse(&["Hello ", "chat, ", "**nice** to ", "see you!"])
+    };
+    ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], reply)
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn next_cmd(ws: &mut Ws, within: Duration) -> Option<Value> {
+    loop {
+        match tokio::time::timeout(within, ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => return serde_json::from_str(&t).ok(),
+            Ok(Some(Ok(_))) => continue,
+            _ => return None,
+        }
+    }
+}
+
+async fn send(ws: &mut Ws, v: Value) {
+    ws.send(Message::Text(v.to_string().into())).await.unwrap();
+}
+
+/// Reads one full line from the overlay side. Returns (id, spoken text).
+async fn read_line(ws: &mut Ws) -> (String, String) {
+    let start = next_cmd(ws, Duration::from_secs(5)).await.expect("say_start");
+    assert_eq!(start["type"], "say_start", "got {start}");
+    let id = start["id"].as_str().unwrap().to_string();
+    let mut text = String::new();
+    loop {
+        let c = next_cmd(ws, Duration::from_secs(5)).await.expect("chunk or end");
+        match c["type"].as_str().unwrap() {
+            "say_chunk" => text.push_str(c["text"].as_str().unwrap()),
+            "say_end" => break,
+            other => panic!("unexpected {other}"),
+        }
+    }
+    (id, text)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_flow_with_fake_claude_and_overlay() {
+    // Fake Claude
+    let claude_port = free_port();
+    let app = Router::new().route("/v1/messages", post(mock_claude));
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", claude_port)).await.unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    std::env::set_var("SD_CLAUDE_URL", format!("http://127.0.0.1:{claude_port}/v1/messages"));
+    std::env::set_var("SD_SECRET_ANTHROPIC_API_KEY", "test-key");
+    std::env::set_var("SD_SECRET_ANAM_API_KEY", "test-anam");
+
+    // Settings: real avatar mode, nothing else connected.
+    let dir = std::env::temp_dir().join(format!("sd-flow-{}", uuid::Uuid::new_v4()));
+    let path = dir.join("settings.json");
+    let mut s = Settings::default();
+    s.dry_run = false;
+    s.server_port = free_port();
+    s.summary_every_minutes = 0;
+    s.active_preset = "gaming".into();
+    for p in &mut s.presets {
+        p.look_at = LookTarget::ObsProgram;
+        p.max_gap_secs = 0.0; // no filler lines during the test
+    }
+    s.obs.port = free_port(); // nothing listens there
+    s.save(&path).unwrap();
+
+    let d = Director::new(path);
+    tokio::spawn(director_core::server::serve(d.clone()));
+    let key = d.settings().overlay_key;
+    let port = d.settings().server_port;
+    for _ in 0..50 {
+        if reqwest::get(format!("http://127.0.0.1:{port}/health")).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Wrong key is refused.
+    assert!(tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k=nope")).await.is_err());
+
+    // Fake overlay connects.
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k={key}")).await.unwrap();
+    send(&mut ws, serde_json::json!({"type": "hello"})).await;
+
+    d.start().unwrap();
+    let cmd = next_cmd(&mut ws, Duration::from_secs(3)).await.expect("start_session");
+    assert_eq!(cmd["type"], "start_session");
+    assert_eq!(cmd["mic"], false);
+    send(&mut ws, serde_json::json!({"type": "session_started"})).await;
+
+    // 1) A manual line streams to the overlay, cleaned of markdown.
+    d.say("Welcome everyone".into());
+    let (id, text) = read_line(&mut ws).await;
+    assert_eq!(text, "Hello chat, nice to see you!");
+
+    // While the avatar is still speaking, nothing new starts.
+    d.say("Second line".into());
+    assert!(next_cmd(&mut ws, Duration::from_millis(800)).await.is_none(), "must not talk over itself");
+
+    // Overlay reports speech finished -> the queued line goes out.
+    send(&mut ws, serde_json::json!({"type": "speech_done", "id": id})).await;
+    let (id2, _) = read_line(&mut ws).await;
+    send(&mut ws, serde_json::json!({"type": "speech_done", "id": id2})).await;
+
+    // 2) "[SKIP]" replies say nothing.
+    d.say("SKIPTEST".into());
+    assert!(next_cmd(&mut ws, Duration::from_millis(1500)).await.is_none(), "skip must stay silent");
+
+    // 3) Session ending is restarted automatically.
+    send(&mut ws, serde_json::json!({"type": "session_ended", "reason": "test"})).await;
+    let cmd = next_cmd(&mut ws, Duration::from_secs(4)).await.expect("restart");
+    assert_eq!(cmd["type"], "start_session");
+
+    // 4) Stop tells the overlay to end the session.
+    d.stop();
+    let mut saw_stop = false;
+    while let Some(c) = next_cmd(&mut ws, Duration::from_secs(2)).await {
+        if c["type"] == "stop_session" {
+            saw_stop = true;
+            break;
+        }
+    }
+    assert!(saw_stop);
+    assert!(!d.is_running());
+    std::fs::remove_dir_all(dir).ok();
+}

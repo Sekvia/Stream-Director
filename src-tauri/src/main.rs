@@ -1,0 +1,267 @@
+// Hide the console window on Windows in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use director_core::capture::window::{self, WindowInfo};
+use director_core::config::Settings;
+use director_core::events::{LogLevel, Status};
+use director_core::secrets::{self, SecretKey};
+use director_core::Director;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+
+struct AppState {
+    director: Director,
+}
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[tauri::command]
+fn get_settings(state: State<AppState>) -> Settings {
+    state.director.settings()
+}
+
+#[tauri::command]
+fn save_settings(state: State<AppState>, settings: Settings) -> CmdResult<()> {
+    state.director.save_settings(settings).map_err(err)
+}
+
+#[tauri::command]
+fn secret_status() -> HashMap<String, bool> {
+    secrets::status()
+        .into_iter()
+        .map(|(k, set)| (serde_json::to_value(k).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(), set))
+        .collect()
+}
+
+#[tauri::command]
+fn set_secret(key: SecretKey, value: String) -> CmdResult<()> {
+    secrets::set(key, &value).map_err(err)
+}
+
+#[tauri::command]
+async fn start(state: State<'_, AppState>, app: AppHandle) -> CmdResult<()> {
+    state.director.start().map_err(err)?;
+    update_tray(&app, true);
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop(state: State<'_, AppState>, app: AppHandle) -> CmdResult<()> {
+    state.director.stop();
+    update_tray(&app, false);
+    Ok(())
+}
+
+#[tauri::command]
+fn say(state: State<AppState>, text: String) {
+    state.director.say(text);
+}
+
+#[tauri::command]
+fn set_quiet(state: State<AppState>, quiet: bool) {
+    state.director.set_quiet(quiet);
+}
+
+#[tauri::command]
+fn status(state: State<AppState>) -> Status {
+    state.director.status()
+}
+
+#[tauri::command]
+fn overlay_url(state: State<AppState>, look: String) -> String {
+    state.director.overlay_url(&look)
+}
+
+#[tauri::command]
+async fn test_claude(state: State<'_, AppState>) -> CmdResult<String> {
+    let (reply, ms) = state.director.test_claude().await.map_err(err)?;
+    Ok(format!("Claude answered in {:.1}s: \"{}\"", ms as f64 / 1000.0, reply.trim()))
+}
+
+#[tauri::command]
+async fn test_obs(state: State<'_, AppState>) -> CmdResult<String> {
+    state.director.test_obs().await.map_err(err)
+}
+
+#[derive(Serialize)]
+struct AnamCheck {
+    persona: String,
+    avatar: String,
+    voice: String,
+}
+
+#[tauri::command]
+async fn test_anam(state: State<'_, AppState>) -> CmdResult<AnamCheck> {
+    let s = state.director.settings();
+    let p = state.director.anam_persona().await.map_err(err)?;
+    Ok(AnamCheck {
+        persona: p["name"].as_str().unwrap_or("?").into(),
+        avatar: p["avatar"]["displayName"].as_str().unwrap_or("?").into(),
+        voice: if s.anam_voice_id.trim().is_empty() {
+            p["voice"]["displayName"].as_str().unwrap_or("?").into()
+        } else {
+            format!("custom voice {}", s.anam_voice_id.trim())
+        },
+    })
+}
+
+#[tauri::command]
+async fn list_windows() -> CmdResult<Vec<WindowInfo>> {
+    tokio::task::spawn_blocking(window::list_windows).await.map_err(err)?.map_err(err)
+}
+
+#[tauri::command]
+fn log_path(app: AppHandle) -> String {
+    app.path().app_log_dir().map(|p| p.display().to_string()).unwrap_or_default()
+}
+
+// ------------------------------------------------------------------------------------------------
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+struct TrayItems {
+    toggle: MenuItem<tauri::Wry>,
+}
+
+fn update_tray(app: &AppHandle, running: bool) {
+    if let Some(items) = app.try_state::<Mutex<TrayItems>>() {
+        let _ = items.lock().unwrap().toggle.set_text(if running { "Stop director" } else { "Start director" });
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(if running { "Stream Director: running" } else { "Stream Director" }));
+    }
+}
+
+fn setup_logging(app: &AppHandle) {
+    let Ok(dir) = app.path().app_log_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("stream-director.log")) else { return };
+    let _ = tracing_subscriber::fmt()
+        .with_writer(Mutex::new(file))
+        .with_ansi(false)
+        .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
+        .try_init();
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            setup_logging(&handle);
+
+            let settings_path = app.path().app_config_dir()?.join("settings.json");
+            let director = Director::new(settings_path);
+
+            // Local server for the OBS overlay.
+            tauri::async_runtime::spawn(director_core::server::serve(director.clone()));
+
+            // Forward engine events to the control panel.
+            let mut rx = director.subscribe();
+            let emit_handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match rx.recv().await {
+                        Ok(ev) => {
+                            let _ = emit_handle.emit("director", ev);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
+                    }
+                }
+            });
+
+            // Tray icon: the app keeps running there when the window is closed.
+            let show = MenuItem::with_id(app, "show", "Open Stream Director", true, None::<&str>)?;
+            let toggle = MenuItem::with_id(app, "toggle", "Start director", true, None::<&str>)?;
+            let quiet = MenuItem::with_id(app, "quiet", "Be quiet / interrupt", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&show, &toggle, &quiet, &sep, &quit])?;
+            app.manage(Mutex::new(TrayItems { toggle: toggle.clone() }));
+
+            let tray_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
+            TrayIconBuilder::with_id("main")
+                .icon(tray_icon)
+                .tooltip("Stream Director")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| {
+                    let state = app.state::<AppState>();
+                    match event.id.as_ref() {
+                        "show" => show_main(app),
+                        "toggle" => {
+                            if state.director.is_running() {
+                                state.director.stop();
+                                update_tray(app, false);
+                            } else {
+                                let d = state.director.clone();
+                                let app = app.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    match d.start() {
+                                        Ok(()) => update_tray(&app, true),
+                                        Err(e) => d.log(LogLevel::Error, e.to_string()),
+                                    }
+                                });
+                            }
+                        }
+                        "quiet" => state.director.set_quiet(true),
+                        "quit" => {
+                            state.director.stop();
+                            app.exit(0);
+                        }
+                        _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        show_main(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
+            app.manage(AppState { director });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window hides it to the tray instead of quitting.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            secret_status,
+            set_secret,
+            start,
+            stop,
+            say,
+            set_quiet,
+            status,
+            overlay_url,
+            test_claude,
+            test_obs,
+            test_anam,
+            list_windows,
+            log_path,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Stream Director");
+}

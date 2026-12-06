@@ -1,0 +1,956 @@
+//! The director: runs while you are live. Watches the screen and chat, decides when the host speaks,
+//! asks Claude for the line, streams it to the avatar, and keeps the avatar session alive.
+
+use crate::algorithm::{self, Action, DecisionInput, FeedState};
+use crate::brain::{self, BrainRequest, ImageInput, PromptContext, SpeechCleaner, SKIP_TOKEN};
+use crate::capture::{self, obs::Obs, Frame};
+use crate::chat::{self, IncomingChat, Logger};
+use crate::config::{FeedKind, LookTarget, Preset, Settings};
+use crate::events::*;
+use crate::memory::Memory;
+use crate::secrets::{self, SecretKey};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+
+/// Roughly how fast the avatar speaks, used to pace lines when there is no avatar (test mode)
+/// and as a safety net if the overlay never reports that speech finished.
+const WORDS_PER_SEC: f64 = 2.6;
+
+#[derive(Debug)]
+enum EngineCmd {
+    Say(String),
+    Quiet(bool),
+    Overlay(OverlayEvent),
+    SettingsChanged,
+}
+
+pub(crate) struct Inner {
+    settings: RwLock<Settings>,
+    settings_path: PathBuf,
+    ui_tx: broadcast::Sender<UiEvent>,
+    pub(crate) overlay_tx: broadcast::Sender<OverlayCommand>,
+    pub(crate) overlay_clients: AtomicUsize,
+    /// Some(mic) while an avatar session should be running.
+    session_wanted: Mutex<Option<bool>>,
+    cmd_tx: Mutex<Option<mpsc::UnboundedSender<EngineCmd>>>,
+    run_task: Mutex<Option<JoinHandle<()>>>,
+    pub(crate) http: reqwest::Client,
+    status: Mutex<Status>,
+}
+
+#[derive(Clone)]
+pub struct Director {
+    pub(crate) inner: Arc<Inner>,
+}
+
+impl Director {
+    pub fn new(settings_path: PathBuf) -> Self {
+        let settings = Settings::load(&settings_path);
+        // Make sure a fresh install has a settings file (and its overlay key) on disk.
+        let _ = settings.save(&settings_path);
+        let (ui_tx, _) = broadcast::channel(512);
+        let (overlay_tx, _) = broadcast::channel(512);
+        let status = Status { preset: settings.preset().name, dry_run: settings.dry_run, ..Default::default() };
+        Self {
+            inner: Arc::new(Inner {
+                settings: RwLock::new(settings),
+                settings_path,
+                ui_tx,
+                overlay_tx,
+                overlay_clients: AtomicUsize::new(0),
+                session_wanted: Mutex::new(None),
+                cmd_tx: Mutex::new(None),
+                run_task: Mutex::new(None),
+                http: reqwest::Client::builder()
+                    .connect_timeout(Duration::from_secs(10))
+                    .build()
+                    .expect("http client"),
+                status: Mutex::new(status),
+            }),
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.inner.settings.read().unwrap().clone()
+    }
+
+    pub fn save_settings(&self, mut s: Settings) -> anyhow::Result<()> {
+        s.ensure_builtin_presets();
+        s.save(&self.inner.settings_path)?;
+        *self.inner.settings.write().unwrap() = s;
+        self.send(EngineCmd::SettingsChanged);
+        self.refresh_status(|st| {
+            let s = self.settings();
+            st.preset = s.preset().name;
+            st.dry_run = s.dry_run;
+        });
+        Ok(())
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<UiEvent> {
+        self.inner.ui_tx.subscribe()
+    }
+
+    pub fn status(&self) -> Status {
+        let mut st = self.inner.status.lock().unwrap().clone();
+        st.overlay_connected = self.inner.overlay_clients.load(Ordering::Relaxed) > 0;
+        st
+    }
+
+    pub fn log(&self, level: LogLevel, text: impl Into<String>) {
+        self.inner.log(level, text.into());
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.inner.run_task.lock().unwrap().as_ref().map(|t| !t.is_finished()).unwrap_or(false)
+    }
+
+    pub fn start(&self) -> anyhow::Result<()> {
+        if self.is_running() {
+            return Ok(());
+        }
+        if secrets::get(SecretKey::Anthropic).is_none() {
+            anyhow::bail!("add your Claude (Anthropic) API key in Settings first");
+        }
+        let s = self.settings();
+        if !s.dry_run && secrets::get(SecretKey::Anam).is_none() {
+            anyhow::bail!("add your Anam API key in Settings, or turn on test mode");
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        *self.inner.cmd_tx.lock().unwrap() = Some(tx);
+        let inner = self.inner.clone();
+        let task = tokio::spawn(async move {
+            run(inner.clone(), rx).await;
+            inner.set_session(None);
+            inner.update_status(|st| {
+                st.running = false;
+                st.speaking = false;
+            });
+        });
+        *self.inner.run_task.lock().unwrap() = Some(task);
+        self.refresh_status(|st| st.running = true);
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        if let Some(t) = self.inner.run_task.lock().unwrap().take() {
+            t.abort();
+        }
+        *self.inner.cmd_tx.lock().unwrap() = None;
+        self.inner.set_session(None);
+        let _ = self.inner.overlay_tx.send(OverlayCommand::Interrupt);
+        self.refresh_status(|st| {
+            st.running = false;
+            st.speaking = false;
+            st.avatar_live = false;
+        });
+        self.log(LogLevel::Info, "Director stopped");
+    }
+
+    pub fn say(&self, text: String) {
+        if !self.send(EngineCmd::Say(text)) {
+            self.log(LogLevel::Warn, "Start the director first");
+        }
+    }
+
+    pub fn set_quiet(&self, quiet: bool) {
+        if quiet {
+            let _ = self.inner.overlay_tx.send(OverlayCommand::Interrupt);
+        }
+        self.send(EngineCmd::Quiet(quiet));
+        self.refresh_status(|st| st.quiet = quiet);
+    }
+
+    /// Called by the local server when the overlay page reports something.
+    pub fn overlay_event(&self, ev: OverlayEvent) {
+        match &ev {
+            OverlayEvent::Hello => self.log(LogLevel::Info, "Overlay connected"),
+            OverlayEvent::Error { text } => self.log(LogLevel::Error, format!("Overlay: {text}")),
+            _ => {}
+        }
+        self.send(EngineCmd::Overlay(ev));
+    }
+
+    /// What a newly connected overlay should do right away.
+    pub fn session_command(&self) -> Option<OverlayCommand> {
+        self.inner.session_wanted.lock().unwrap().map(|mic| OverlayCommand::StartSession { mic })
+    }
+
+    pub fn overlay_url(&self, look: &str) -> String {
+        let s = self.settings();
+        format!("http://127.0.0.1:{}/overlay?k={}&look={}", s.server_port, s.overlay_key, look)
+    }
+
+    /// Quick check that the Claude key and model work. Returns the reply and how long it took.
+    pub async fn test_claude(&self) -> anyhow::Result<(String, u64)> {
+        let key = secrets::get(SecretKey::Anthropic).ok_or_else(|| anyhow::anyhow!("no Claude API key saved"))?;
+        let s = self.settings();
+        let req = BrainRequest {
+            model: s.fast_model.clone(),
+            effort: Some(s.fast_effort.clone()),
+            max_tokens: 60,
+            system: brain::system_prompt(&s, &s.preset()),
+            images: vec![],
+            text: "Say a one-sentence hello to the viewers to test your microphone.".into(),
+        };
+        let t0 = Instant::now();
+        let reply = brain::stream_reply(&self.inner.http, &key, &req, |_| {}).await?;
+        Ok((reply, t0.elapsed().as_millis() as u64))
+    }
+
+    /// The saved Anam persona (to check the key and persona ID, and show its face and voice).
+    pub async fn anam_persona(&self) -> anyhow::Result<serde_json::Value> {
+        let key = secrets::get(SecretKey::Anam).ok_or_else(|| anyhow::anyhow!("no Anam API key saved"))?;
+        let s = self.settings();
+        if s.anam_persona_id.trim().is_empty() {
+            anyhow::bail!("set your Anam persona ID first");
+        }
+        crate::anam::fetch_persona(&self.inner.http, &key, &s.anam_persona_id).await
+    }
+
+    pub async fn test_obs(&self) -> anyhow::Result<String> {
+        let s = self.settings();
+        let obs = Obs::connect(&s.obs.host, s.obs.port, secrets::get(SecretKey::ObsPassword)).await?;
+        let img = obs.program_screenshot(640).await?;
+        Ok(format!("Connected to OBS. Program output is {}x{} (scaled).", img.width(), img.height()))
+    }
+
+    fn send(&self, cmd: EngineCmd) -> bool {
+        self.inner.cmd_tx.lock().unwrap().as_ref().map(|tx| tx.send(cmd).is_ok()).unwrap_or(false)
+    }
+
+    fn refresh_status(&self, f: impl FnOnce(&mut Status)) {
+        self.inner.update_status(f);
+    }
+}
+
+impl Inner {
+    pub(crate) fn settings(&self) -> Settings {
+        self.settings.read().unwrap().clone()
+    }
+
+    fn emit(&self, ev: UiEvent) {
+        let _ = self.ui_tx.send(ev);
+    }
+
+    fn log(&self, level: LogLevel, text: String) {
+        match level {
+            LogLevel::Error => tracing::error!("{text}"),
+            LogLevel::Warn => tracing::warn!("{text}"),
+            LogLevel::Info => tracing::info!("{text}"),
+        }
+        self.emit(UiEvent::Log { level, text });
+    }
+
+    fn update_status(&self, f: impl FnOnce(&mut Status)) {
+        let st = {
+            let mut st = self.status.lock().unwrap();
+            f(&mut st);
+            st.overlay_connected = self.overlay_clients.load(Ordering::Relaxed) > 0;
+            st.clone()
+        };
+        self.emit(UiEvent::Status(st));
+    }
+
+    fn set_session(&self, mic: Option<bool>) {
+        let prev = std::mem::replace(&mut *self.session_wanted.lock().unwrap(), mic);
+        match (prev, mic) {
+            (_, Some(mic)) => {
+                let _ = self.overlay_tx.send(OverlayCommand::StartSession { mic });
+            }
+            (Some(_), None) => {
+                let _ = self.overlay_tx.send(OverlayCommand::StopSession);
+            }
+            (None, None) => {}
+        }
+    }
+
+    fn logger(self: &Arc<Self>) -> Logger {
+        let me = self.clone();
+        Arc::new(move |level, text| me.log(level, text))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The run loop
+// ---------------------------------------------------------------------------------------------
+
+struct FeedTrack {
+    label: String,
+    latest: Option<Frame>,
+    /// Thumbnail at the moment the host last talked about this feed.
+    comment_thumb: Option<Vec<u8>>,
+    last_comment_at: f64,
+    ok: bool,
+}
+
+struct CaptureResult {
+    label: String,
+    frame: Result<Frame, String>,
+}
+
+struct CaptureMsg {
+    feeds: Vec<CaptureResult>,
+    obs_connected: bool,
+}
+
+struct LineDone {
+    id: String,
+    text: String,
+    skipped: bool,
+    error: Option<String>,
+}
+
+struct Speaking {
+    id: String,
+    source: LineSource,
+    generating: bool,
+    est_end: f64,
+    overlay_done: bool,
+    /// Feed the line was about, with the thumbnail it was based on.
+    focus: Option<(usize, Vec<u8>)>,
+}
+
+struct Tasks {
+    capture: Option<JoinHandle<()>>,
+    twitch: Option<(String, JoinHandle<()>)>,
+    youtube: Option<(String, JoinHandle<()>)>,
+}
+
+impl Drop for Tasks {
+    fn drop(&mut self) {
+        if let Some(t) = self.capture.take() {
+            t.abort();
+        }
+        if let Some((_, t)) = self.twitch.take() {
+            t.abort();
+        }
+        if let Some((_, t)) = self.youtube.take() {
+            t.abort();
+        }
+    }
+}
+
+async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) {
+    let t0 = Instant::now();
+    let now = || t0.elapsed().as_secs_f64();
+    let log = inner.logger();
+    let mut settings = inner.settings();
+    let mut preset = settings.preset();
+
+    let (chat_tx, mut chat_rx) = mpsc::channel::<IncomingChat>(512);
+    let (cap_tx, mut cap_rx) = mpsc::channel::<CaptureMsg>(8);
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<LineDone>();
+    let (summary_tx, mut summary_rx) = mpsc::unbounded_channel::<String>();
+
+    let mut tasks = Tasks { capture: None, twitch: None, youtube: None };
+    restart_capture(&mut tasks, &settings, cap_tx.clone(), log.clone());
+    sync_chat(&mut tasks, &settings, &chat_tx, &log);
+
+    let mut memory = Memory::default();
+    let mut feeds: Vec<FeedTrack> = Vec::new();
+    let mut manual: VecDeque<String> = VecDeque::new();
+    let mut host: VecDeque<String> = VecDeque::new();
+    let mut quiet = false;
+    let mut speaking: Option<Speaking> = None;
+    let mut last_line_end = -1000.0_f64;
+    let mut pause_until = 0.0_f64;
+    let mut errors_in_row = 0u32;
+    let mut chat_id = 0u64;
+    let mut last_summary = 0.0_f64;
+    let mut summary_inflight = false;
+    let mut restart_session_at: Option<f64> = None;
+    let mut last_status = -10.0_f64;
+
+    inner.log(
+        LogLevel::Info,
+        format!(
+            "Director started: {} ({}){}",
+            preset.name,
+            brain::language_name(&settings.language),
+            if settings.dry_run { ", TEST MODE (no avatar)" } else { "" }
+        ),
+    );
+    if !settings.dry_run {
+        inner.set_session(Some(settings.mic_mode));
+        if inner.overlay_clients.load(Ordering::Relaxed) == 0 {
+            inner.log(LogLevel::Warn, "No overlay connected yet: add the overlay URL as a Browser Source in OBS".into());
+        }
+    }
+
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        tokio::select! {
+            Some(cmd) = cmd_rx.recv() => match cmd {
+                EngineCmd::Say(text) => manual.push_back(text),
+                EngineCmd::Quiet(q) => {
+                    quiet = q;
+                    inner.log(LogLevel::Info, if q { "Quiet: the host won't speak".into() } else { "The host can speak again".into() });
+                }
+                EngineCmd::SettingsChanged => {
+                    let new = inner.settings();
+                    let new_preset = new.preset();
+                    let capture_changed = new_preset.look_at != preset.look_at
+                        || new_preset.screen_interval_secs != preset.screen_interval_secs
+                        || new.feeds != settings.feeds
+                        || new.obs != settings.obs;
+                    if new.dry_run != settings.dry_run {
+                        inner.set_session(if new.dry_run { None } else { Some(new.mic_mode) });
+                    } else if !new.dry_run && new.mic_mode != settings.mic_mode {
+                        inner.set_session(Some(new.mic_mode));
+                    }
+                    if new_preset.id != preset.id {
+                        inner.log(LogLevel::Info, format!("Preset: {}", new_preset.name));
+                    }
+                    settings = new;
+                    preset = new_preset;
+                    if capture_changed {
+                        feeds.clear();
+                        restart_capture(&mut tasks, &settings, cap_tx.clone(), log.clone());
+                    }
+                    sync_chat(&mut tasks, &settings, &chat_tx, &log);
+                }
+                EngineCmd::Overlay(ev) => match ev {
+                    OverlayEvent::SpeechDone { id } => {
+                        if let Some(sp) = speaking.as_mut() {
+                            if id.as_deref().map(|i| i == sp.id).unwrap_or(true) {
+                                sp.overlay_done = true;
+                            }
+                        }
+                    }
+                    OverlayEvent::HostSaid { text } => {
+                        if settings.mic_mode && !text.trim().is_empty() {
+                            host.push_back(text);
+                        }
+                    }
+                    OverlayEvent::SessionStarted => {
+                        restart_session_at = None;
+                        inner.update_status(|st| st.avatar_live = true);
+                        inner.log(LogLevel::Info, "Avatar is live".into());
+                    }
+                    OverlayEvent::SessionEnded { reason } => {
+                        inner.update_status(|st| st.avatar_live = false);
+                        if !settings.dry_run && inner.session_wanted.lock().unwrap().is_some() {
+                            inner.log(LogLevel::Warn, format!("Avatar session ended ({reason}); restarting"));
+                            restart_session_at = Some(now() + 2.0);
+                        }
+                    }
+                    OverlayEvent::Hello | OverlayEvent::Error { .. } => {}
+                },
+            },
+
+            Some(m) = chat_rx.recv() => {
+                chat_id += 1;
+                let msg = ChatMessage { id: chat_id, platform: m.platform, author: m.author, text: m.text, at: now() };
+                inner.emit(UiEvent::Chat { message: msg.clone() });
+                memory.add_chat(msg);
+            }
+
+            Some(cap) = cap_rx.recv() => {
+                if feeds.len() != cap.feeds.len() || feeds.iter().zip(&cap.feeds).any(|(f, c)| f.label != c.label) {
+                    feeds = cap.feeds.iter().map(|c| FeedTrack {
+                        label: c.label.clone(), latest: None, comment_thumb: None, last_comment_at: -1000.0, ok: false,
+                    }).collect();
+                }
+                let mut scores = Vec::new();
+                for (track, res) in feeds.iter_mut().zip(cap.feeds) {
+                    match res.frame {
+                        Ok(frame) => { track.latest = Some(frame); track.ok = true; }
+                        Err(_) => { track.ok = false; }
+                    }
+                    scores.push(FeedScore { label: track.label.clone(), change: change_since_comment(track), ok: track.ok });
+                }
+                inner.emit(UiEvent::FeedScores { scores });
+                inner.update_status(|st| st.obs_connected = cap.obs_connected);
+            }
+
+            Some(done) = done_rx.recv() => {
+                let t = now();
+                if let Some(sp) = speaking.as_mut().filter(|sp| sp.id == done.id) {
+                    sp.generating = false;
+                    if let Some(err) = done.error {
+                        errors_in_row += 1;
+                        let wait = if errors_in_row >= 3 { 30.0 } else { 5.0 };
+                        inner.log(LogLevel::Error, format!("{err} (pausing {wait:.0}s)"));
+                        pause_until = t + wait;
+                        speaking = None;
+                    } else if done.skipped || done.text.trim().is_empty() {
+                        errors_in_row = 0;
+                        speaking = None;
+                        // Nothing to say: try again a bit sooner than a full gap.
+                        last_line_end = t - preset.min_gap_secs as f64 * 0.5;
+                    } else {
+                        errors_in_row = 0;
+                        let words = done.text.split_whitespace().count() as f64;
+                        sp.est_end = t + words / WORDS_PER_SEC * 0.85;
+                        if let Some((i, thumb)) = sp.focus.take() {
+                            if let Some(track) = feeds.get_mut(i) {
+                                track.comment_thumb = Some(thumb);
+                                track.last_comment_at = t;
+                            }
+                        }
+                        memory.add_line(t, sp.source, done.text);
+                    }
+                }
+            }
+
+            Some(summary) = summary_rx.recv() => {
+                summary_inflight = false;
+                if !summary.trim().is_empty() {
+                    memory.summary = summary;
+                    memory.since_summary = 0;
+                }
+            }
+
+            _ = tick.tick() => {
+                let t = now();
+
+                // Avatar keep-alive
+                if let Some(at) = restart_session_at {
+                    if t >= at {
+                        restart_session_at = None;
+                        inner.set_session(Some(settings.mic_mode));
+                    }
+                }
+
+                // Has the current line finished?
+                if let Some(sp) = &speaking {
+                    let finished = !sp.generating
+                        && (settings.dry_run && t >= sp.est_end
+                            || !settings.dry_run && (sp.overlay_done || t >= sp.est_end + 4.0));
+                    if finished {
+                        speaking = None;
+                        last_line_end = t;
+                    }
+                }
+
+                if t - last_status >= 1.0 {
+                    last_status = t;
+                    let rate = memory.chat_rate_per_min(t);
+                    let is_speaking = speaking.is_some();
+                    inner.update_status(|st| { st.chat_rate_per_min = rate; st.speaking = is_speaking; st.quiet = quiet; });
+                }
+
+                // Running summary with the slow model
+                if settings.summary_every_minutes > 0 && !summary_inflight
+                    && t - last_summary >= settings.summary_every_minutes as f64 * 60.0
+                    && memory.since_summary >= 6
+                {
+                    last_summary = t;
+                    summary_inflight = true;
+                    let req = brain::summary_request(&settings, &memory.recent_lines(20), &memory.recent_chat(40), &memory.summary);
+                    spawn_summary(inner.clone(), req, summary_tx.clone());
+                }
+
+                if quiet || t < pause_until || speaking.is_some() {
+                    continue;
+                }
+
+                let input = decision_input(t, last_line_end, &memory, &feeds, &manual, &host, preset.look_at);
+                let Some(action) = algorithm::decide(&input, &preset) else { continue };
+
+                let manual_text = if action == Action::Manual { manual.pop_front() } else { None };
+                let host_text = if action == Action::Host {
+                    // Merge everything the streamer said since the last reply.
+                    let all: Vec<String> = host.drain(..).collect();
+                    Some(all.join(" "))
+                } else { None };
+
+                let plan = plan_line(t, action, &settings, &preset, &mut memory, &feeds, manual_text.as_deref(), host_text.as_deref());
+                let id = uuid::Uuid::new_v4().to_string();
+                speaking = Some(Speaking {
+                    id: id.clone(),
+                    source: plan.source,
+                    generating: true,
+                    est_end: f64::MAX,
+                    overlay_done: false,
+                    focus: plan.focus,
+                });
+                spawn_line(inner.clone(), id, plan.source, plan.request, settings.emotion_cues, settings.dry_run, done_tx.clone());
+            }
+        }
+    }
+}
+
+fn change_since_comment(track: &FeedTrack) -> f32 {
+    match (&track.comment_thumb, &track.latest) {
+        (Some(c), Some(l)) => capture::change_between(c, &l.thumb),
+        (None, Some(_)) => 1.0,
+        _ => 0.0,
+    }
+}
+
+fn decision_input(
+    t: f64,
+    last_line_end: f64,
+    memory: &Memory,
+    feeds: &[FeedTrack],
+    manual: &VecDeque<String>,
+    host: &VecDeque<String>,
+    _look: LookTarget,
+) -> DecisionInput {
+    let (chat_turns, screen_turns) = memory.turn_mix(8);
+    DecisionInput {
+        secs_since_last_line: (t - last_line_end) as f32,
+        speaking: false,
+        has_manual: !manual.is_empty(),
+        has_host_speech: !host.is_empty(),
+        pending_chat: memory.pending_chat(t).len(),
+        chat_rate_per_min: memory.chat_rate_per_min(t),
+        feeds: feeds
+            .iter()
+            .map(|f| FeedState {
+                change_since_comment: change_since_comment(f),
+                secs_since_comment: (t - f.last_comment_at) as f32,
+                available: f.ok && f.latest.is_some(),
+            })
+            .collect(),
+        recent_chat_turns: chat_turns,
+        recent_screen_turns: screen_turns,
+    }
+}
+
+struct LinePlan {
+    request: BrainRequest,
+    source: LineSource,
+    focus: Option<(usize, Vec<u8>)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_line(
+    t: f64,
+    action: Action,
+    s: &Settings,
+    p: &Preset,
+    memory: &mut Memory,
+    feeds: &[FeedTrack],
+    manual_text: Option<&str>,
+    host_text: Option<&str>,
+) -> LinePlan {
+    let multi = p.look_at == LookTarget::Feeds && feeds.len() > 1;
+    let available: Vec<usize> = (0..feeds.len()).filter(|&i| feeds[i].ok && feeds[i].latest.is_some()).collect();
+    let focus_idx = match action {
+        Action::Screen { feed } | Action::Bridge { feed } => Some(feed),
+        Action::Filler { feed } => feed,
+        // For chat/manual/host, show the feed that changed most recently as context.
+        _ => available.iter().copied().max_by(|a, b| change_since_comment(&feeds[*a]).total_cmp(&change_since_comment(&feeds[*b]))),
+    }
+    .filter(|i| available.contains(i));
+
+    let mut images = Vec::new();
+    let mut image_labels = Vec::new();
+    if let Some(i) = focus_idx {
+        if let Some(f) = &feeds[i].latest {
+            images.push(ImageInput { label: feeds[i].label.clone(), jpeg_base64: f.jpeg_base64.clone() });
+            image_labels.push(feeds[i].label.clone());
+        }
+    }
+    // In multi-feed mode, add small overview images of the other feeds so the host can compare.
+    let wants_overview = multi && matches!(action, Action::Screen { .. } | Action::Bridge { .. } | Action::Filler { .. });
+    if wants_overview {
+        for &i in available.iter().filter(|&&i| Some(i) != focus_idx) {
+            if let Some(small) = feeds[i].latest.as_ref().and_then(|f| f.small_jpeg_base64.clone()) {
+                let label = format!("{} (overview)", feeds[i].label);
+                images.push(ImageInput { label: label.clone(), jpeg_base64: small });
+                image_labels.push(label);
+            }
+        }
+    }
+
+    let (chat_to_answer, answered_max): (Vec<ChatMessage>, Option<u64>) = if matches!(action, Action::Chat | Action::Bridge { .. }) {
+        let pending: Vec<ChatMessage> = memory.pending_chat(t).into_iter().cloned().collect();
+        let max = pending.iter().map(|m| m.id).max();
+        let skip = pending.len().saturating_sub(6);
+        (pending.into_iter().skip(skip).collect(), max)
+    } else {
+        (Vec::new(), None)
+    };
+    if let Some(max) = answered_max {
+        memory.mark_answered(max);
+    }
+
+    let source = match action {
+        Action::Manual => LineSource::Manual,
+        Action::Host => LineSource::Host,
+        Action::Screen { .. } => LineSource::Screen,
+        Action::Chat => LineSource::Chat,
+        Action::Bridge { .. } => LineSource::Bridge,
+        Action::Filler { .. } => LineSource::Filler,
+    };
+    let focus_label = focus_idx.map(|i| {
+        if p.look_at == LookTarget::ObsProgram { "the screen".to_string() } else { format!("the feed \"{}\"", feeds[i].label) }
+    });
+    let recent_chat = memory.recent_chat(12);
+    let recent_lines = memory.recent_lines(6);
+    let ctx = PromptContext {
+        action,
+        feed_labels: if multi { feeds.iter().map(|f| f.label.clone()).collect() } else { vec![] },
+        image_labels,
+        focus_feed: focus_label,
+        chat_to_answer: chat_to_answer.iter().collect(),
+        recent_chat,
+        recent_lines,
+        summary: &memory.summary,
+        manual_text,
+        host_text,
+        elapsed_minutes: t / 60.0,
+    };
+    let text = brain::user_prompt(&ctx);
+    let focus = match action {
+        Action::Screen { .. } | Action::Bridge { .. } | Action::Filler { .. } => {
+            focus_idx.and_then(|i| feeds[i].latest.as_ref().map(|f| (i, f.thumb.clone())))
+        }
+        _ => None,
+    };
+    LinePlan {
+        request: BrainRequest {
+            model: s.fast_model.clone(),
+            effort: Some(s.fast_effort.clone()),
+            max_tokens: p.max_words * 3 + 40,
+            system: brain::system_prompt(s, p),
+            images,
+            text,
+        },
+        source,
+        focus,
+    }
+}
+
+fn spawn_line(
+    inner: Arc<Inner>,
+    id: String,
+    source: LineSource,
+    req: BrainRequest,
+    allow_cues: bool,
+    dry_run: bool,
+    done_tx: mpsc::UnboundedSender<LineDone>,
+) {
+    tokio::spawn(async move {
+        let Some(key) = secrets::get(SecretKey::Anthropic) else {
+            let _ = done_tx.send(LineDone { id, text: String::new(), skipped: false, error: Some("Claude API key missing".into()) });
+            return;
+        };
+        let t0 = Instant::now();
+        let mut pending = String::new();
+        let mut spoken = String::new();
+        let mut started = false;
+        let mut skipped = false;
+        let mut latency = None;
+        let mut cleaner = SpeechCleaner::new(allow_cues);
+
+        let mut emit_text = |chunk: &str, spoken: &mut String, started: &mut bool, latency: &mut Option<u64>| {
+            if !*started {
+                *started = true;
+                *latency = Some(t0.elapsed().as_millis() as u64);
+                if !dry_run {
+                    let _ = inner.overlay_tx.send(OverlayCommand::SayStart { id: id.clone() });
+                }
+            }
+            let clean = cleaner.push(chunk);
+            if clean.is_empty() {
+                return;
+            }
+            spoken.push_str(&clean);
+            if !dry_run {
+                let _ = inner.overlay_tx.send(OverlayCommand::SayChunk { id: id.clone(), text: clean });
+            }
+            inner.emit(UiEvent::Line { id: id.clone(), source, text: spoken.clone(), done: false, latency_ms: *latency });
+        };
+
+        let result = brain::stream_reply(&inner.http, &key, &req, |piece| {
+            if skipped {
+                return;
+            }
+            if started {
+                emit_text(piece, &mut spoken, &mut started, &mut latency);
+                return;
+            }
+            // Hold back the first few characters until we know it isn't "[SKIP]".
+            pending.push_str(piece);
+            let head = pending.trim_start();
+            if head.starts_with(SKIP_TOKEN) || head.starts_with("[SKIP") {
+                skipped = true;
+            } else if head.len() >= SKIP_TOKEN.len() || !SKIP_TOKEN.starts_with(head) {
+                let buffered = std::mem::take(&mut pending);
+                emit_text(buffered.trim_start(), &mut spoken, &mut started, &mut latency);
+            }
+        })
+        .await;
+
+        if !started && !skipped && !pending.trim().is_empty() {
+            let buffered = std::mem::take(&mut pending);
+            emit_text(buffered.trim(), &mut spoken, &mut started, &mut latency);
+        }
+        if started && !dry_run {
+            let _ = inner.overlay_tx.send(OverlayCommand::SayEnd { id: id.clone() });
+        }
+        let error = result.err().map(|e| e.to_string());
+        if started {
+            inner.emit(UiEvent::Line { id: id.clone(), source, text: spoken.clone(), done: true, latency_ms: latency });
+        }
+        let _ = done_tx.send(LineDone { id, text: spoken, skipped, error });
+    });
+}
+
+fn spawn_summary(inner: Arc<Inner>, req: BrainRequest, tx: mpsc::UnboundedSender<String>) {
+    tokio::spawn(async move {
+        let out = match secrets::get(SecretKey::Anthropic) {
+            Some(key) => match brain::stream_reply(&inner.http, &key, &req, |_| {}).await {
+                Ok(text) => text,
+                Err(e) => {
+                    inner.log(LogLevel::Warn, format!("Summary failed: {e}"));
+                    String::new()
+                }
+            },
+            None => String::new(),
+        };
+        let _ = tx.send(out);
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Background tasks
+// ---------------------------------------------------------------------------------------------
+
+enum Target {
+    Program,
+    ObsSource(String),
+    Window(String),
+}
+
+fn restart_capture(tasks: &mut Tasks, s: &Settings, tx: mpsc::Sender<CaptureMsg>, log: Logger) {
+    if let Some(t) = tasks.capture.take() {
+        t.abort();
+    }
+    let preset = s.preset();
+    let targets: Vec<(String, Target)> = match preset.look_at {
+        LookTarget::ObsProgram => vec![("the screen".into(), Target::Program)],
+        LookTarget::Feeds => s
+            .feeds
+            .iter()
+            .filter(|f| f.enabled)
+            .map(|f| {
+                let label = if f.label.trim().is_empty() { "feed".to_string() } else { f.label.trim().to_string() };
+                let target = match &f.kind {
+                    FeedKind::Window { title_contains } => Target::Window(title_contains.clone()),
+                    FeedKind::ObsSource { source_name } => Target::ObsSource(source_name.clone()),
+                };
+                (label, target)
+            })
+            .collect(),
+    };
+    if targets.is_empty() {
+        log(LogLevel::Warn, "No feeds set up: add some in the Feeds tab (or use a preset that watches the OBS output)".into());
+    }
+    let interval = Duration::from_secs_f32(preset.screen_interval_secs.max(1.0));
+    let obs_settings = s.obs.clone();
+    tasks.capture = Some(tokio::spawn(capture_loop(targets, interval, obs_settings, tx, log)));
+}
+
+async fn capture_loop(
+    targets: Vec<(String, Target)>,
+    interval: Duration,
+    obs_settings: crate::config::ObsSettings,
+    tx: mpsc::Sender<CaptureMsg>,
+    log: Logger,
+) {
+    let needs_obs = targets.iter().any(|(_, t)| matches!(t, Target::Program | Target::ObsSource(_)));
+    let multi = targets.len() > 1;
+    let width = if multi { 960 } else { capture::SEND_WIDTH_SINGLE };
+    let mut obs: Option<Obs> = None;
+    let mut next_obs_try = Instant::now();
+    let mut obs_warned = false;
+    let mut failing: std::collections::HashSet<String> = Default::default();
+
+    loop {
+        if needs_obs && obs.is_none() && Instant::now() >= next_obs_try {
+            match Obs::connect(&obs_settings.host, obs_settings.port, secrets::get(SecretKey::ObsPassword)).await {
+                Ok(o) => {
+                    log(LogLevel::Info, "Connected to OBS".into());
+                    obs = Some(o);
+                    obs_warned = false;
+                }
+                Err(e) => {
+                    if !obs_warned {
+                        log(LogLevel::Warn, format!("OBS: {e}"));
+                        obs_warned = true;
+                    }
+                    next_obs_try = Instant::now() + Duration::from_secs(10);
+                }
+            }
+        }
+
+        let mut results = Vec::with_capacity(targets.len());
+        for (label, target) in &targets {
+            let img: anyhow::Result<image::DynamicImage> = match target {
+                Target::Program => match &obs {
+                    Some(o) => o.program_screenshot(width).await,
+                    None => Err(anyhow::anyhow!("OBS not connected")),
+                },
+                Target::ObsSource(name) => match &obs {
+                    Some(o) => o.source_screenshot(name, width).await,
+                    None => Err(anyhow::anyhow!("OBS not connected")),
+                },
+                Target::Window(title) => {
+                    let title = title.clone();
+                    tokio::task::spawn_blocking(move || capture::window::capture(&title))
+                        .await
+                        .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+                }
+            };
+            if img.is_err() && matches!(target, Target::Program | Target::ObsSource(_)) && obs.is_some() {
+                // The OBS connection may have dropped; reconnect next round.
+                obs = None;
+                next_obs_try = Instant::now();
+            }
+            let frame = match img {
+                Ok(img) => tokio::task::spawn_blocking(move || capture::prepare_with_overview(&img, width, multi))
+                    .await
+                    .unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            match &frame {
+                Err(e) if failing.insert(label.clone()) => log(LogLevel::Warn, format!("Can't capture \"{label}\": {e}")),
+                Ok(_) if failing.remove(label) => log(LogLevel::Info, format!("Capturing \"{label}\" again")),
+                _ => {}
+            }
+            results.push(CaptureResult { label: label.clone(), frame });
+        }
+        if tx.send(CaptureMsg { feeds: results, obs_connected: obs.is_some() }).await.is_err() {
+            return;
+        }
+        tokio::time::sleep(interval).await;
+    }
+}
+
+fn sync_chat(tasks: &mut Tasks, s: &Settings, tx: &mpsc::Sender<IncomingChat>, log: &Logger) {
+    let twitch = s.twitch_channel.trim().to_string();
+    if tasks.twitch.as_ref().map(|(c, _)| c != &twitch).unwrap_or(!twitch.is_empty()) {
+        if let Some((_, t)) = tasks.twitch.take() {
+            t.abort();
+        }
+        if !twitch.is_empty() {
+            tasks.twitch = Some((twitch.clone(), chat::twitch::spawn(twitch, tx.clone(), log.clone())));
+        }
+    }
+    let yt = s.youtube_video.trim().to_string();
+    if tasks.youtube.as_ref().map(|(v, _)| v != &yt).unwrap_or(!yt.is_empty()) {
+        if let Some((_, t)) = tasks.youtube.take() {
+            t.abort();
+        }
+        if !yt.is_empty() {
+            match secrets::get(SecretKey::YoutubeApiKey) {
+                Some(key) => tasks.youtube = Some((yt.clone(), chat::youtube::spawn(yt, key, tx.clone(), log.clone()))),
+                None => log(LogLevel::Warn, "YouTube chat needs a YouTube API key in Settings".into()),
+            }
+        }
+    }
+}

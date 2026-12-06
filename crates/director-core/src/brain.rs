@@ -1,0 +1,342 @@
+//! Talking to Claude: builds the prompts and streams the reply word by word.
+
+use crate::algorithm::Action;
+use crate::config::{Preset, Settings};
+use crate::events::ChatMessage;
+use crate::memory::SaidLine;
+use anyhow::{anyhow, Context};
+use eventsource_stream::Eventsource;
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+
+pub const SKIP_TOKEN: &str = "[SKIP]";
+const API_URL: &str = "https://api.anthropic.com/v1/messages";
+const API_VERSION: &str = "2023-06-01";
+
+#[derive(Clone, Debug)]
+pub struct ImageInput {
+    pub label: String,
+    pub jpeg_base64: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct BrainRequest {
+    pub model: String,
+    pub effort: Option<String>,
+    pub max_tokens: u32,
+    pub system: String,
+    pub images: Vec<ImageInput>,
+    pub text: String,
+}
+
+pub fn language_name(code: &str) -> &str {
+    match code.trim().to_lowercase().as_str() {
+        "en" => "English",
+        "bg" => "Bulgarian",
+        "da" => "Danish",
+        "de" => "German",
+        "sv" => "Swedish",
+        "no" | "nb" => "Norwegian",
+        "es" => "Spanish",
+        "fr" => "French",
+        "it" => "Italian",
+        "ru" => "Russian",
+        "uk" => "Ukrainian",
+        "pl" => "Polish",
+        "tr" => "Turkish",
+        "nl" => "Dutch",
+        "pt" => "Portuguese",
+        _ => code,
+    }
+}
+
+pub fn system_prompt(s: &Settings, p: &Preset) -> String {
+    let cues = if s.emotion_cues {
+        "You may put one emotion cue tag directly before the words it affects, chosen only from: [happy] [warm] [playful] [curious] [supportive] [concerned] [sad] [surprised] [angry] [neutral] [laughter]. Use them sparingly."
+    } else {
+        "Never use brackets, tags, asterisks, emoji or stage directions."
+    };
+    format!(
+        "{host}\n\n# THIS STREAM\n{style}\n\n# HOW YOU SPEAK\n\
+- Everything you write is spoken aloud by your avatar, live, right now. Write only the words to say.\n\
+- Speak {lang}. At most {words} words. One or two short sentences. No lists, no markdown.\n\
+- {cues}\n\
+- Talk to the viewers, not about \"the screenshot\" or \"the image\". Say \"on the left feed\" or use the feed's label instead.\n\
+- Don't repeat what you said recently; move the conversation forward.\n\
+- Address chatters by their name when you answer them. Ignore spam and anything hateful; never repeat slurs.\n\
+- Be honest: describe what you can actually see, never invent names, numbers or events, and attribute claims from chat (\"chat says...\").\n\
+- If there is genuinely nothing worth saying, reply with exactly {skip}",
+        host = s.host_prompt.trim(),
+        style = p.style_prompt.trim(),
+        lang = language_name(&s.language),
+        words = p.max_words,
+        cues = cues,
+        skip = SKIP_TOKEN,
+    )
+}
+
+pub struct PromptContext<'a> {
+    pub action: Action,
+    pub feed_labels: Vec<String>,
+    /// Labels of the feeds attached as images, in order.
+    pub image_labels: Vec<String>,
+    pub focus_feed: Option<String>,
+    pub chat_to_answer: Vec<&'a ChatMessage>,
+    pub recent_chat: Vec<&'a ChatMessage>,
+    pub recent_lines: Vec<&'a SaidLine>,
+    pub summary: &'a str,
+    pub manual_text: Option<&'a str>,
+    pub host_text: Option<&'a str>,
+    pub elapsed_minutes: f64,
+}
+
+fn chat_lines(msgs: &[&ChatMessage]) -> String {
+    msgs.iter()
+        .map(|m| format!("- {} ({}): {}", m.author, m.platform.label(), m.text.replace('\n', " ")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn user_prompt(c: &PromptContext) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("Stream time: {:.0} minutes.\n", c.elapsed_minutes));
+    if !c.summary.trim().is_empty() {
+        out.push_str(&format!("\nWhat has happened on stream so far:\n{}\n", c.summary.trim()));
+    }
+    if !c.feed_labels.is_empty() && c.feed_labels.len() > 1 {
+        out.push_str(&format!("\nFeeds on screen: {}\n", c.feed_labels.join(" | ")));
+    }
+    if !c.image_labels.is_empty() {
+        out.push_str(&format!(
+            "Attached images, in order: {}\n",
+            c.image_labels.iter().map(|l| format!("[{l}]")).collect::<Vec<_>>().join(" ")
+        ));
+    }
+    if !c.recent_lines.is_empty() {
+        out.push_str("\nWhat you said recently (don't repeat it):\n");
+        for l in &c.recent_lines {
+            out.push_str(&format!("- {}\n", l.text.replace('\n', " ")));
+        }
+    }
+    if !c.recent_chat.is_empty() {
+        out.push_str(&format!("\nRecent chat (for context):\n{}\n", chat_lines(&c.recent_chat)));
+    }
+
+    out.push_str("\n# YOUR TASK NOW\n");
+    let focus = c.focus_feed.clone().unwrap_or_else(|| "the screen".into());
+    match c.action {
+        Action::Manual => out.push_str(&format!(
+            "The streamer wants you to say this. Say it in your own voice, keeping its meaning: \"{}\"",
+            c.manual_text.unwrap_or_default()
+        )),
+        Action::Host => out.push_str(&format!(
+            "The streamer just said to you on air: \"{}\". Reply to them directly, as their co-host.",
+            c.host_text.unwrap_or_default()
+        )),
+        Action::Screen { .. } => out.push_str(&format!(
+            "Comment on what is happening right now on {focus}. Focus on what is new or interesting."
+        )),
+        Action::Chat => out.push_str(&format!(
+            "Answer chat. Pick the most interesting message(s) below and reply by name; you can group similar ones.\n{}",
+            chat_lines(&c.chat_to_answer)
+        )),
+        Action::Bridge { .. } => out.push_str(&format!(
+            "Comment on {focus} and connect it with what chat is saying below. If chat claims something about the feeds, attribute it to chat.\n{}",
+            chat_lines(&c.chat_to_answer)
+        )),
+        Action::Filler { .. } => out.push_str(
+            "It has been quiet for a while. Say something to keep the stream alive: a remark on the screen, a question to chat, or a quick thought.",
+        ),
+    }
+    out
+}
+
+pub fn summary_request(s: &Settings, lines: &[&SaidLine], chat: &[&ChatMessage], previous: &str) -> BrainRequest {
+    let mut text = String::new();
+    if !previous.trim().is_empty() {
+        text.push_str(&format!("Summary so far:\n{}\n\n", previous.trim()));
+    }
+    text.push_str("New things the host said:\n");
+    for l in lines {
+        text.push_str(&format!("- {}\n", l.text));
+    }
+    text.push_str("\nNew chat:\n");
+    text.push_str(&chat_lines(chat));
+    text.push_str("\n\nWrite an updated summary of the stream so far in at most 120 words: topics, running jokes, regular chatters, what was seen on screen. Plain text, English.");
+    BrainRequest {
+        model: s.slow_model.clone(),
+        effort: None,
+        max_tokens: 400,
+        system: "You keep concise running notes for a live stream's AI co-host.".into(),
+        images: vec![],
+        text,
+    }
+}
+
+pub fn build_body(r: &BrainRequest) -> Value {
+    let mut content: Vec<Value> = Vec::new();
+    for img in &r.images {
+        content.push(json!({"type": "text", "text": format!("[{}]", img.label)}));
+        content.push(json!({
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/jpeg", "data": img.jpeg_base64}
+        }));
+    }
+    content.push(json!({"type": "text", "text": r.text}));
+    let mut body = json!({
+        "model": r.model,
+        "max_tokens": r.max_tokens,
+        "stream": true,
+        "system": r.system,
+        "messages": [{"role": "user", "content": content}],
+    });
+    if let Some(effort) = r.effort.as_ref().filter(|e| !e.trim().is_empty()) {
+        body["output_config"] = json!({"effort": effort});
+    }
+    body
+}
+
+/// Streams Claude's reply. `on_text` gets each text piece as it arrives. Returns the full text.
+pub async fn stream_reply(
+    http: &reqwest::Client,
+    api_key: &str,
+    req: &BrainRequest,
+    mut on_text: impl FnMut(&str),
+) -> anyhow::Result<String> {
+    // Development builds only: point at a fake Claude server for automated tests.
+    let url = if cfg!(debug_assertions) { std::env::var("SD_CLAUDE_URL").unwrap_or_else(|_| API_URL.into()) } else { API_URL.into() };
+    let resp = http
+        .post(url)
+        .header("x-api-key", api_key)
+        .header("anthropic-version", API_VERSION)
+        .header("content-type", "application/json")
+        .json(&build_body(req))
+        .send()
+        .await
+        .context("could not reach the Claude API")?;
+    let status = resp.status();
+    if !status.is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(anyhow!("Claude API error {status}: {}", api_error_message(&body)));
+    }
+    let mut full = String::new();
+    let mut events = resp.bytes_stream().eventsource();
+    while let Some(ev) = events.next().await {
+        let ev = ev.map_err(|e| anyhow!("Claude stream error: {e}"))?;
+        let Ok(v) = serde_json::from_str::<Value>(&ev.data) else { continue };
+        match v["type"].as_str() {
+            Some("content_block_delta") if v["delta"]["type"] == "text_delta" => {
+                if let Some(t) = v["delta"]["text"].as_str() {
+                    full.push_str(t);
+                    on_text(t);
+                }
+            }
+            Some("error") => return Err(anyhow!("Claude stream error: {}", v["error"]["message"])),
+            Some("message_stop") => break,
+            _ => {}
+        }
+    }
+    Ok(full)
+}
+
+fn api_error_message(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v["error"]["message"].as_str().map(str::to_string))
+        .unwrap_or_else(|| body.chars().take(300).collect())
+}
+
+/// Removes characters that would sound wrong when spoken. Keeps state between streamed pieces,
+/// so a tag split across two pieces ("[hap" + "py]") is still removed.
+#[derive(Default)]
+pub struct SpeechCleaner {
+    pub allow_cues: bool,
+    in_tag: bool,
+}
+
+impl SpeechCleaner {
+    pub fn new(allow_cues: bool) -> Self {
+        Self { allow_cues, in_tag: false }
+    }
+
+    pub fn push(&mut self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for ch in text.chars() {
+            match ch {
+                '*' | '#' | '_' | '`' => {}
+                '[' if !self.allow_cues => self.in_tag = true,
+                ']' if self.in_tag => self.in_tag = false,
+                _ if self.in_tag => {}
+                _ => out.push(ch),
+            }
+        }
+        out
+    }
+}
+
+pub fn clean_for_speech(text: &str, allow_cues: bool) -> String {
+    SpeechCleaner::new(allow_cues).push(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::builtin_presets;
+    use crate::events::{LineSource, Platform};
+
+    #[test]
+    fn prompts_contain_the_essentials() {
+        let mut s = Settings::default();
+        s.language = "bg".into();
+        let p = builtin_presets().into_iter().find(|p| p.id == "protest").unwrap();
+        let sys = system_prompt(&s, &p);
+        assert!(sys.contains("Bulgarian"));
+        assert!(sys.contains("45 words"));
+        assert!(sys.contains(SKIP_TOKEN));
+
+        let chat = ChatMessage { id: 1, platform: Platform::Youtube, author: "Ivan".into(), text: "that's Sofia".into(), at: 1.0 };
+        let line = SaidLine { at: 0.0, source: LineSource::Screen, text: "Big crowd on feed two".into() };
+        let ctx = PromptContext {
+            action: Action::Bridge { feed: 0 },
+            feed_labels: vec!["Sofia (@a)".into(), "Plovdiv (@b)".into()],
+            image_labels: vec!["Sofia (@a)".into()],
+            focus_feed: Some("Sofia (@a)".into()),
+            chat_to_answer: vec![&chat],
+            recent_chat: vec![&chat],
+            recent_lines: vec![&line],
+            summary: "",
+            manual_text: None,
+            host_text: None,
+            elapsed_minutes: 12.0,
+        };
+        let u = user_prompt(&ctx);
+        assert!(u.contains("Ivan (YouTube): that's Sofia"));
+        assert!(u.contains("Comment on Sofia (@a)"));
+        assert!(u.contains("Big crowd on feed two"));
+    }
+
+    #[test]
+    fn body_has_images_effort_and_stream() {
+        let r = BrainRequest {
+            model: "claude-haiku-5-5".into(),
+            effort: Some("low".into()),
+            max_tokens: 100,
+            system: "sys".into(),
+            images: vec![ImageInput { label: "Feed A".into(), jpeg_base64: "AAAA".into() }],
+            text: "hi".into(),
+        };
+        let b = build_body(&r);
+        assert_eq!(b["stream"], true);
+        assert_eq!(b["output_config"]["effort"], "low");
+        assert_eq!(b["messages"][0]["content"][1]["type"], "image");
+        assert_eq!(b["messages"][0]["content"][2]["text"], "hi");
+    }
+
+    #[test]
+    fn speech_cleaning() {
+        assert_eq!(clean_for_speech("**Wow** [happy] look", false), "Wow  look");
+        assert_eq!(clean_for_speech("[happy] look", true), "[happy] look");
+        let mut c = SpeechCleaner::new(false);
+        assert_eq!(c.push("Hi [hap") + &c.push("py] there"), "Hi  there");
+    }
+}

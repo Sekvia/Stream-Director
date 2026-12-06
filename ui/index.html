@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Stream Director</title>
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<header>
+  <div class="brand"><img src="icon.png" alt="" /> Stream Director</div>
+  <nav>
+    <button class="tab active" data-tab="live">Live</button>
+    <button class="tab" data-tab="feeds">Feeds</button>
+    <button class="tab" data-tab="presets">Presets</button>
+    <button class="tab" data-tab="settings">Settings</button>
+    <button class="tab" data-tab="setup">OBS setup</button>
+  </nav>
+  <div class="chips" id="chips"></div>
+</header>
+
+<main>
+  <!-- LIVE -->
+  <section id="tab-live" class="panel active">
+    <div class="controls">
+      <button id="startBtn" class="big primary">Start</button>
+      <button id="quietBtn" class="big">Be quiet</button>
+      <label class="field inline">Preset
+        <select id="livePreset"></select>
+      </label>
+      <label class="switch"><input type="checkbox" id="liveDry" /> <span>Test mode (no avatar)</span></label>
+      <label class="switch"><input type="checkbox" id="liveMic" /> <span>Co-host mic</span></label>
+    </div>
+    <form id="sayForm" class="say">
+      <input id="sayText" placeholder="Type something for the host to say right now…" autocomplete="off" />
+      <button class="primary" type="submit">Say it</button>
+    </form>
+    <div id="feedMeters" class="meters"></div>
+    <div class="columns">
+      <div class="col">
+        <h3>Host</h3>
+        <div id="lines" class="list"></div>
+      </div>
+      <div class="col">
+        <h3>Chat <span id="chatRate" class="muted"></span></h3>
+        <div id="chat" class="list"></div>
+      </div>
+    </div>
+    <h3>Log</h3>
+    <div id="log" class="list log"></div>
+  </section>
+
+  <!-- FEEDS -->
+  <section id="tab-feeds" class="panel">
+    <p class="help">Feeds are what the host watches in presets set to <b>Look at: feeds</b> (like Protest multi-view).
+      Open each stream in its own browser window, then add the windows here and give each a label the host uses on air,
+      e.g. <i>Sofia, parliament (@streamer)</i>. A window is found by a piece of its title, so keep a unique word in it.</p>
+    <div class="row">
+      <button id="addWindowBtn">+ Add a window</button>
+      <button id="addObsBtn">+ Add an OBS source</button>
+      <button id="saveFeedsBtn" class="primary">Save feeds</button>
+    </div>
+    <div id="windowPicker" class="picker hidden"></div>
+    <table class="table">
+      <thead><tr><th>On</th><th>Label (said on air)</th><th>Type</th><th>Window title contains / OBS source name</th><th></th></tr></thead>
+      <tbody id="feedRows"></tbody>
+    </table>
+  </section>
+
+  <!-- PRESETS -->
+  <section id="tab-presets" class="panel">
+    <div class="row">
+      <label class="field inline">Preset <select id="presetSelect"></select></label>
+      <button id="dupPresetBtn">Duplicate</button>
+      <button id="delPresetBtn">Delete</button>
+      <button id="resetPresetBtn">Reset to default</button>
+      <button id="savePresetBtn" class="primary">Save preset</button>
+    </div>
+    <div class="grid2">
+      <label class="field">Name <input id="p_name" /></label>
+      <label class="field">Algorithm
+        <select id="p_algorithm">
+          <option value="screen_first">Screen first: reacts to changes, chat in the gaps</option>
+          <option value="chat_first">Chat first: answers chat, screen when quiet</option>
+          <option value="balanced">Balanced: keeps a set mix of screen and chat</option>
+          <option value="adaptive">Adaptive: more chat the busier chat gets</option>
+          <option value="feed_rotation">Feed rotation: constant commentary across feeds, bridges chat</option>
+        </select>
+      </label>
+      <label class="field">Look at
+        <select id="p_look_at">
+          <option value="obs_program">OBS output (what viewers see)</option>
+          <option value="feeds">Feeds (separate windows / sources)</option>
+        </select>
+      </label>
+      <label class="field">Max words per line <input id="p_max_words" type="number" min="5" max="120" /></label>
+    </div>
+    <label class="field">Style for this kind of stream (added to the host's personality)
+      <textarea id="p_style_prompt" rows="7"></textarea></label>
+    <div class="grid3">
+      <label class="field">Look every (seconds) <input id="p_screen_interval_secs" type="number" step="0.5" min="1" /></label>
+      <label class="field">Min silence between lines (s) <input id="p_min_gap_secs" type="number" step="0.5" min="0" /></label>
+      <label class="field">Say something after (s), 0 = never <input id="p_max_gap_secs" type="number" step="1" min="0" /></label>
+      <label class="field">Change needed to react (0–1) <input id="p_change_threshold" type="number" step="0.01" min="0" max="1" /></label>
+      <label class="field">Chat share target (0–1) <input id="p_chat_weight" type="number" step="0.05" min="0" max="1" /></label>
+      <label class="field">Busy chat = messages/min <input id="p_chat_busy_rate" type="number" step="1" min="1" /></label>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" class="panel">
+    <h3>API keys <span class="muted">(stored in Windows Credential Manager, never in files)</span></h3>
+    <div class="keys">
+      <div class="keyrow" data-key="anthropic"><span>Claude (Anthropic)</span><input type="password" placeholder="sk-ant-…" /><button class="saveKey">Save</button><b class="state"></b><button id="testClaude">Test</button></div>
+      <div class="keyrow" data-key="anam"><span>Anam</span><input type="password" placeholder="Anam API key" /><button class="saveKey">Save</button><b class="state"></b><button id="testAnam">Test</button></div>
+      <div class="keyrow" data-key="obs_password"><span>OBS WebSocket password</span><input type="password" placeholder="from OBS > Tools > WebSocket Server Settings" /><button class="saveKey">Save</button><b class="state"></b><button id="testObs">Test</button></div>
+      <div class="keyrow" data-key="youtube_api_key"><span>YouTube Data API key</span><input type="password" placeholder="only needed for YouTube chat" /><button class="saveKey">Save</button><b class="state"></b><span></span></div>
+    </div>
+    <div id="testResult" class="result hidden"></div>
+
+    <form id="settingsForm">
+      <h3>Anam avatar</h3>
+      <div class="grid2">
+        <label class="field">Persona ID <input name="anam_persona_id" placeholder="34305df9-…" /></label>
+        <label class="field">Voice ID override <input name="anam_voice_id" placeholder="empty = the persona's voice" /></label>
+        <label class="field">Cut-out avatar ID (green background) <input name="cutout_avatar_id" placeholder="optional" /></label>
+        <label class="field">Max session length (s), 0 = plan limit <input name="max_session_seconds" type="number" min="0" /></label>
+      </div>
+      <h3>Host</h3>
+      <label class="field">Personality (shared by every preset) <textarea name="host_prompt" rows="4"></textarea></label>
+      <div class="grid3">
+        <label class="field">Language
+          <select name="language">
+            <option value="en">English</option><option value="bg">Bulgarian</option><option value="da">Danish</option>
+            <option value="sv">Swedish</option><option value="no">Norwegian</option><option value="de">German</option>
+            <option value="es">Spanish</option><option value="fr">French</option><option value="ru">Russian</option>
+            <option value="uk">Ukrainian</option><option value="pl">Polish</option><option value="tr">Turkish</option>
+          </select>
+        </label>
+        <label class="switch"><input type="checkbox" name="emotion_cues" /> <span>Emotion cues ([happy], [laughter]…)</span></label>
+      </div>
+      <h3>Claude</h3>
+      <div class="grid3">
+        <label class="field">Fast model (live lines) <input name="fast_model" /></label>
+        <label class="field">Effort
+          <select name="fast_effort"><option value="low">low (fastest)</option><option value="medium">medium</option><option value="high">high</option><option value="">model default</option></select>
+        </label>
+        <label class="field">Slow model (summaries) <input name="slow_model" /></label>
+        <label class="field">Summary every (minutes), 0 = off <input name="summary_every_minutes" type="number" min="0" /></label>
+      </div>
+      <h3>Chat</h3>
+      <div class="grid3">
+        <label class="field">Twitch channel <input name="twitch_channel" placeholder="channel name" /></label>
+        <label class="field">YouTube live video (URL or ID) <input name="youtube_video" placeholder="https://youtube.com/live/…" /></label>
+        <label class="field">Kick channel <input disabled placeholder="coming in the next version" /></label>
+      </div>
+      <h3>OBS</h3>
+      <div class="grid3">
+        <label class="field">Host <input name="obs.host" /></label>
+        <label class="field">Port <input name="obs.port" type="number" /></label>
+        <label class="field">Overlay server port <input name="server_port" type="number" /></label>
+      </div>
+      <div class="row">
+        <button class="primary" type="submit">Save settings</button>
+        <button type="button" id="openLogs">Open log folder</button>
+        <span id="savedNote" class="muted"></span>
+      </div>
+    </form>
+  </section>
+
+  <!-- OBS SETUP -->
+  <section id="tab-setup" class="panel">
+    <h3>1. Turn on OBS's WebSocket</h3>
+    <p>In OBS: <b>Tools › WebSocket Server Settings</b> › tick <b>Enable WebSocket server</b>. Click <b>Show Connect Info</b>, copy the password into Settings › OBS WebSocket password, then press Test.</p>
+    <h3>2. Add the host to your scenes</h3>
+    <p>In each scene: <b>Sources › + › Browser</b>, paste one of these URLs, set the size, and tick <b>Control audio via OBS</b>. Drag it to the bottom-right corner.</p>
+    <div id="overlayUrls"></div>
+    <p class="help">If you use different looks in different scenes, tick <b>Shutdown source when not visible</b> on each, so only one avatar session runs at a time (and you only pay for one). Add <code>&amp;debug=1</code> to a URL to see status text in the overlay while setting up.</p>
+    <h3>3. Cut-out look</h3>
+    <p>The cut-out look needs an avatar with a flat green background. Create one in Anam Lab (Avatar › Create variant › "replace the background with flat chroma green, keep the person unchanged") and paste its ID in Settings › Cut-out avatar ID.</p>
+    <h3>4. Co-host mic (optional)</h3>
+    <p>For the host to hear you, OBS must be started with <code>--enable-media-stream</code>: right-click your OBS shortcut › Properties › Target, add it after the closing quote, e.g. <code>"C:\Program Files\obs-studio\bin\64bit\obs64.exe" --enable-media-stream</code>. Then turn on Co-host mic.</p>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>

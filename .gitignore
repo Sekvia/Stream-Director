@@ -1,0 +1,6 @@
+/target
+/src-tauri/gen
+/src-tauri/target
+*.log
+.DS_Store
+Thumbs.db

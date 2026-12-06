@@ -1,0 +1,30 @@
+[package]
+name = "director-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Stream Director engine: watches the screen and chat, decides what the AI host says, and drives the Anam avatar."
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+reqwest = { version = "0.12", features = ["json", "stream"] }
+futures-util = "0.3"
+eventsource-stream = "0.2"
+axum = { version = "0.8", features = ["ws"] }
+tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
+obws = "0.15"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+base64 = "0.22"
+uuid = { version = "1", features = ["v4"] }
+rand = "0.9"
+keyring = { version = "3", features = ["windows-native", "linux-native"] }
+
+[target.'cfg(windows)'.dependencies]
+xcap = "0.9"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
