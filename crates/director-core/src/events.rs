@@ -73,6 +73,10 @@ pub struct Status {
     pub obs_connected: bool,
     pub chat_rate_per_min: f32,
     pub speaking: bool,
+    /// Seconds until the avatar session reaches its time limit (None = unknown / no limit).
+    pub session_secs_left: Option<u32>,
+    /// "seamless", "quick restart", "off" or "detecting".
+    pub handover: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -93,6 +97,12 @@ pub enum OverlayCommand {
     SayChunk { id: String, text: String },
     SayEnd { id: String },
     Interrupt,
+    /// Start the next avatar session in the background (hidden) for a seamless swap.
+    PrepareHandover { mic: bool },
+    /// Swap to the prepared session now and close the old one.
+    CommitHandover,
+    /// Throw away the prepared session.
+    CancelHandover,
 }
 
 /// Overlay page -> engine.
@@ -106,5 +116,9 @@ pub enum OverlayEvent {
     SpeechDone { id: Option<String> },
     /// The streamer said something into the mic (co-host mode).
     HostSaid { text: String },
+    /// The background session is live and ready to swap in.
+    HandoverReady,
+    /// The background session could not start (e.g. the plan allows only one session at a time).
+    HandoverFailed { reason: String },
     Error { text: String },
 }

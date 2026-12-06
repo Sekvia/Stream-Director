@@ -1,5 +1,9 @@
 // Stream Director overlay: runs inside an OBS Browser Source.
 // Talks to the Stream Director app over a local WebSocket and drives the Anam avatar.
+//
+// Two video "slots" (A and B) allow a seamless handover: before a session hits its time limit,
+// the next session starts hidden in the spare slot, and at a pause between sentences the overlay
+// cross-fades to it and closes the old one.
 (() => {
   "use strict";
   const params = new URLSearchParams(location.search);
@@ -9,17 +13,24 @@
   const { createClient, AnamEvent } = window.anam;
 
   document.body.classList.add(LOOK, ...(DEBUG ? ["debug"] : []));
-  const video = document.getElementById("av");
   const canvas = document.getElementById("key");
   const debugEl = document.getElementById("debug");
 
+  const slots = {
+    A: { video: document.getElementById("avA"), client: null },
+    B: { video: document.getElementById("avB"), client: null },
+  };
+  let activeKey = "A";
+  let pending = null; // { key, client, ready } while a handover session warms up
   let ws = null;
-  let client = null;
   let starting = false;
   let wantedMic = null; // null = no session wanted
   const streams = new Map(); // line id -> { stream, chain }
   let currentLineId = null;
   const seenUserMessages = new Set();
+
+  const active = () => slots[activeKey];
+  const spareKey = () => (activeKey === "A" ? "B" : "A");
 
   function debug(msg) {
     if (!DEBUG) return;
@@ -30,6 +41,10 @@
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
   }
 
+  function errText(e) {
+    return String((e && e.message) || e);
+  }
+
   // ---------------------------------------------------------------- WebSocket to the app
   function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -38,7 +53,7 @@
     ws.onmessage = (ev) => {
       let cmd;
       try { cmd = JSON.parse(ev.data); } catch { return; }
-      handle(cmd).catch((e) => { debug("error: " + e); send({ type: "error", text: String(e && e.message || e) }); });
+      handle(cmd).catch((e) => { debug("error: " + e); send({ type: "error", text: errText(e) }); });
     };
     ws.onclose = () => { debug("app disconnected, retrying"); setTimeout(connect, 2000); };
   }
@@ -46,85 +61,203 @@
   async function handle(cmd) {
     switch (cmd.type) {
       case "start_session": wantedMic = !!cmd.mic; return startSession();
-      case "stop_session": wantedMic = null; return stopSession("stopped");
+      case "stop_session": wantedMic = null; return stopSession();
       case "say_start": return sayStart(cmd.id);
       case "say_chunk": return sayChunk(cmd.id, cmd.text);
       case "say_end": return sayEnd(cmd.id);
       case "interrupt": return interrupt();
+      case "prepare_handover": return prepareHandover(!!cmd.mic);
+      case "commit_handover": return commitHandover();
+      case "cancel_handover": return cancelHandover();
     }
   }
 
-  // ---------------------------------------------------------------- Avatar session
+  // ---------------------------------------------------------------- Avatar sessions
+  async function fetchToken() {
+    const r = await fetch(`/api/session-token?k=${encodeURIComponent(KEY)}&look=${encodeURIComponent(LOOK)}`);
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok || !body.sessionToken) throw new Error(body.error || `session token failed (${r.status})`);
+    return body.sessionToken;
+  }
+
+  /** Creates a client for a slot. Events only count while the client is the active (or pending) one. */
+  function makeClient(token, mic, slotKey) {
+    const c = createClient(token, mic ? {} : { disableInputAudio: true });
+    const slot = slots[slotKey];
+    const isActive = () => active().client === c;
+    const isPending = () => !!pending && pending.client === c;
+    let sessionReady = false;
+    let videoPlaying = false;
+    const checkPendingReady = () => {
+      if (sessionReady && videoPlaying && isPending() && !pending.ready) {
+        pending.ready = true;
+        debug("next session ready");
+        send({ type: "handover_ready" });
+      }
+    };
+
+    c.addListener(AnamEvent.SESSION_READY, () => {
+      sessionReady = true;
+      if (isActive()) { debug("avatar live"); send({ type: "session_started" }); }
+      checkPendingReady();
+    });
+    c.addListener(AnamEvent.VIDEO_PLAY_STARTED, () => {
+      videoPlaying = true;
+      if (isActive()) show(slot);
+      checkPendingReady();
+    });
+    c.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
+      const why = details ? `${reason}: ${details}` : String(reason);
+      if (isActive()) {
+        slot.client = null;
+        // If the next session is already warm, swap to it right away instead of going blank.
+        if (pending && pending.ready) { debug("session ended, promoting the warm one"); promote(); return; }
+        hideAll();
+        debug("session closed: " + why);
+        send({ type: "session_ended", reason: why });
+      } else if (isPending()) {
+        slots[pending.key].client = null;
+        pending = null;
+        send({ type: "handover_failed", reason: why });
+      }
+    });
+    c.addListener(AnamEvent.MESSAGE_STREAM_EVENT_RECEIVED, (e) => {
+      if (isActive() && e.role === "persona" && e.endOfSpeech) send({ type: "speech_done", id: currentLineId });
+    });
+    c.addListener(AnamEvent.TALK_STREAM_INTERRUPTED, (id) => {
+      if (!isActive()) return;
+      streams.delete(id);
+      send({ type: "speech_done", id });
+    });
+    c.addListener(AnamEvent.MESSAGE_DELIVERY_FAILED, (f) => {
+      if (!isActive()) return;
+      send({ type: "error", text: "avatar did not confirm a line" });
+      send({ type: "speech_done", id: f && f.correlationId });
+    });
+    c.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, (messages) => {
+      if (!isActive()) return;
+      const last = messages[messages.length - 1];
+      if (last && last.role === "user" && !seenUserMessages.has(last.id) && last.content) {
+        seenUserMessages.add(last.id);
+        send({ type: "host_said", text: last.content });
+      }
+    });
+    c.addListener(AnamEvent.SERVER_WARNING, (m) => debug("anam warning: " + m));
+    return c;
+  }
+
+  /** Starts (or restarts) the avatar in the active slot. */
   async function startSession() {
     if (starting) return;
     starting = true;
     try {
-      if (client) await stopSession("restart", true);
-      const r = await fetch(`/api/session-token?k=${encodeURIComponent(KEY)}&look=${encodeURIComponent(LOOK)}`);
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok || !body.sessionToken) throw new Error(body.error || `session token failed (${r.status})`);
+      await cancelHandover();
+      const slot = active();
+      const old = slot.client;
+      slot.client = null;
+      streams.clear();
+      hideAll();
+      if (old) { try { await old.stopStreaming(); } catch {} }
 
-      const options = wantedMic ? {} : { disableInputAudio: true };
-      const c = createClient(body.sessionToken, options);
-      client = c;
-      c.addListener(AnamEvent.SESSION_READY, () => { debug("avatar live"); send({ type: "session_started" }); });
-      c.addListener(AnamEvent.VIDEO_PLAY_STARTED, () => { video.classList.remove("hidden"); canvas.classList.remove("hidden"); });
-      c.addListener(AnamEvent.CONNECTION_CLOSED, (reason, details) => {
-        if (client !== c) return; // an old session closing
-        client = null;
-        hide();
-        debug("session closed: " + reason);
-        send({ type: "session_ended", reason: details ? `${reason}: ${details}` : String(reason) });
-      });
-      c.addListener(AnamEvent.MESSAGE_STREAM_EVENT_RECEIVED, (e) => {
-        if (e.role === "persona" && e.endOfSpeech) send({ type: "speech_done", id: currentLineId });
-      });
-      c.addListener(AnamEvent.TALK_STREAM_INTERRUPTED, (id) => {
-        streams.delete(id);
-        send({ type: "speech_done", id });
-      });
-      c.addListener(AnamEvent.MESSAGE_DELIVERY_FAILED, (f) => {
-        send({ type: "error", text: "avatar did not confirm a line" });
-        send({ type: "speech_done", id: f && f.correlationId });
-      });
-      c.addListener(AnamEvent.MESSAGE_HISTORY_UPDATED, (messages) => {
-        const last = messages[messages.length - 1];
-        if (last && last.role === "user" && !seenUserMessages.has(last.id) && last.content) {
-          seenUserMessages.add(last.id);
-          send({ type: "host_said", text: last.content });
-        }
-      });
-      c.addListener(AnamEvent.SERVER_WARNING, (m) => debug("anam warning: " + m));
-
-      await c.streamToVideoElement("av");
+      const token = await fetchToken();
+      const c = makeClient(token, wantedMic, activeKey);
+      slot.client = c;
+      slot.video.muted = false;
+      await c.streamToVideoElement(slot.video.id);
       if (LOOK === "cutout") startKeying();
     } catch (e) {
       debug("start failed: " + e);
-      send({ type: "error", text: String(e && e.message || e) });
+      active().client = null;
+      send({ type: "error", text: errText(e) });
       send({ type: "session_ended", reason: "start failed" });
     } finally {
       starting = false;
     }
   }
 
-  async function stopSession(why, quiet) {
-    const c = client;
-    client = null;
+  async function stopSession() {
+    await cancelHandover();
+    const slot = active();
+    const c = slot.client;
+    slot.client = null;
     streams.clear();
-    hide();
+    hideAll();
     if (c) {
       try { await c.stopStreaming(); } catch {}
-      if (!quiet) send({ type: "session_ended", reason: why });
+      send({ type: "session_ended", reason: "stopped" });
     }
   }
 
-  function hide() {
-    video.classList.add("hidden");
+  /** Starts the next session hidden in the spare slot. */
+  async function prepareHandover(mic) {
+    if (pending || !active().client) return;
+    const key = spareKey();
+    const slot = slots[key];
+    pending = { key, client: null, ready: false };
+    try {
+      const token = await fetchToken();
+      if (!pending || pending.key !== key) return; // cancelled meanwhile
+      const c = makeClient(token, mic, key);
+      pending.client = c;
+      slot.client = c;
+      slot.video.classList.add("hidden");
+      slot.video.muted = true;
+      await c.streamToVideoElement(slot.video.id);
+      debug("next session starting in the background");
+    } catch (e) {
+      if (pending && pending.key === key) {
+        slot.client = null;
+        pending = null;
+        send({ type: "handover_failed", reason: errText(e) });
+      }
+    }
+  }
+
+  function commitHandover() {
+    if (pending && pending.ready) promote();
+  }
+
+  /** Makes the warm session the live one and closes the old one. */
+  function promote() {
+    const old = active();
+    const oldClient = old.client;
+    activeKey = pending.key;
+    pending = null;
+    const now = active();
+    old.client = null; // from here on the old client's events are ignored
+    streams.clear();
+    now.video.muted = false;
+    now.video.classList.remove("hidden");
+    old.video.classList.add("hidden");
+    debug("switched to the fresh session");
+    send({ type: "session_started" });
+    if (oldClient) setTimeout(() => { oldClient.stopStreaming().catch(() => {}); }, 700);
+  }
+
+  async function cancelHandover() {
+    if (!pending) return;
+    const p = pending;
+    pending = null;
+    const slot = slots[p.key];
+    slot.client = null;
+    slot.video.classList.add("hidden");
+    if (p.client) { try { await p.client.stopStreaming(); } catch {} }
+  }
+
+  function show(slot) {
+    slot.video.classList.remove("hidden");
+    canvas.classList.remove("hidden");
+  }
+
+  function hideAll() {
+    slots.A.video.classList.add("hidden");
+    slots.B.video.classList.add("hidden");
     canvas.classList.add("hidden");
   }
 
   // ---------------------------------------------------------------- Speaking
   function sayStart(id) {
+    const client = active().client;
     if (!client) { send({ type: "speech_done", id }); return; }
     currentLineId = id;
     const stream = client.createTalkMessageStream(id);
@@ -150,6 +283,7 @@
 
   function interrupt() {
     streams.clear();
+    const client = active().client;
     if (client) { try { client.interruptPersona(); } catch {} }
     if (currentLineId) send({ type: "speech_done", id: currentLineId });
   }
@@ -202,7 +336,8 @@
     gl.clearColor(0, 0, 0, 0);
 
     function draw() {
-      if (video.videoWidth) {
+      const video = active().video; // follows the live session across handovers
+      if (video.videoWidth && active().client) {
         if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
         gl.viewport(0, 0, canvas.width, canvas.height);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);

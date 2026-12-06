@@ -48,7 +48,15 @@ function renderStatus() {
   if (status.dry_run) chips.push(`<span class="chip warn">Test mode</span>`);
   if (status.quiet) chips.push(`<span class="chip warn">Quiet</span>`);
   chips.push(`<span class="chip ${status.overlay_connected ? "good" : ""}">Overlay ${status.overlay_connected ? "connected" : "not connected"}</span>`);
-  if (!status.dry_run) chips.push(`<span class="chip ${status.avatar_live ? "good" : ""}">Avatar ${status.avatar_live ? "live" : "off"}</span>`);
+  if (!status.dry_run) {
+    let left = "";
+    if (status.avatar_live && status.session_secs_left != null && status.session_secs_left < 7200) {
+      const s = status.session_secs_left;
+      left = ` · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} left`;
+    }
+    const title = status.handover ? ` title="Session handover: ${esc(status.handover)}"` : "";
+    chips.push(`<span class="chip ${status.avatar_live ? "good" : ""}"${title}>Avatar ${status.avatar_live ? "live" : "off"}${left}</span>`);
+  }
   chips.push(`<span class="chip ${status.obs_connected ? "good" : ""}">OBS ${status.obs_connected ? "✓" : "–"}</span>`);
   if (status.speaking) chips.push(`<span class="chip on">Speaking…</span>`);
   $("#chips").innerHTML = chips.join("");

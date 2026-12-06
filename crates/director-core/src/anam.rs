@@ -100,6 +100,23 @@ pub async fn session_token(http: &reqwest::Client, api_key: &str, s: &Settings, 
     v["sessionToken"].as_str().map(str::to_string).ok_or_else(|| anyhow!("Anam returned no session token"))
 }
 
+/// How many avatar sessions the plan allows at the same time.
+pub async fn concurrency_limit(http: &reqwest::Client, api_key: &str) -> anyhow::Result<u32> {
+    let resp = http
+        .get(format!("{API}/sessions/concurrency"))
+        .bearer_auth(api_key)
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+        .context("could not reach Anam")?;
+    let status = resp.status();
+    let v: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(anyhow!("Anam concurrency check failed ({status}): {}", error_text(&v)));
+    }
+    v["limit"].as_u64().map(|l| l as u32).ok_or_else(|| anyhow!("Anam returned no concurrency limit"))
+}
+
 fn error_text(v: &Value) -> String {
     v["message"]
         .as_str()

@@ -34,6 +34,18 @@ Each preset combines a style prompt with timing and a decision algorithm:
 Built-in presets: Just chatting, Browsing & reacting, Film / production, Gaming, Protest multi-view.
 All are editable in the app; duplicate one to make your own.
 
+## Session handover
+
+Anam ends every session at the plan's conversation limit (Free 3 min, Starter 5, Explorer 10) and at 2 hours on
+every plan. Settings › "Before a session hits its time limit":
+
+- **Auto** (default): asks Anam how many sessions the plan allows at once. 2+ → seamless, 1 → quick restart.
+  The session length is guessed from the plan and learned when Anam ends a session; set it manually if needed.
+- **Seamless**: ~45 s before the limit the overlay starts the next session hidden behind the live one, then
+  cross-fades to it at the next pause between sentences. Falls back to a quick restart if the plan refuses.
+- **Quick restart**: restarts at a pause between sentences (a few seconds without the avatar).
+- **Off**: reconnects only after the session has ended.
+
 ## Build on Windows
 
 1. Install the tools once: Visual Studio C++ Build Tools, Rust (`rustup`), and the Tauri CLI
@@ -62,7 +74,8 @@ scripts                Windows build scripts
 ## Development
 
 ```
-cargo test -p director-core      # unit tests + end-to-end flow test (fake Claude + fake overlay)
+cargo test -p director-core      # unit tests + end-to-end flow tests (fake Claude + fake overlay)
+python overlay/tests/handover_test.py   # overlay handover logic in a browser (fake Anam SDK)
 cargo run -p stream-director     # run the app
 ```
 

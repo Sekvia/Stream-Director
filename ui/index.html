@@ -125,7 +125,21 @@
         <label class="field">Voice ID override <input name="anam_voice_id" placeholder="empty = the persona's voice" /></label>
         <label class="field">Cut-out avatar ID (green background) <input name="cutout_avatar_id" placeholder="optional" /></label>
         <label class="field">Max session length (s), 0 = plan limit <input name="max_session_seconds" type="number" min="0" /></label>
+        <label class="field">Before a session hits its time limit
+          <select name="handover_mode">
+            <option value="auto">Auto: seamless if your plan allows it, else quick restart</option>
+            <option value="seamless">Seamless handover (needs 2+ sessions at once: Explorer and up)</option>
+            <option value="quick_restart">Quick restart between sentences (short gap)</option>
+            <option value="off">Off: just reconnect after the session ends</option>
+          </select>
+        </label>
+        <label class="field">Your plan's session length (minutes), 0 = detect
+          <input name="session_limit_minutes" type="number" min="0" placeholder="Free 3, Starter 5, Explorer 10, Growth 120" />
+        </label>
       </div>
+      <p class="help">Anam ends every session at your plan's limit (Free 3 min, Starter 5, Explorer 10) and at 2 hours on every plan.
+        Stream Director stays ahead of it: <b>seamless</b> starts the next session in the background and swaps between two sentences with no gap;
+        <b>quick restart</b> restarts between sentences (a few seconds without the avatar). Auto detects your plan; on Starter set 5 minutes here.</p>
       <h3>Host</h3>
       <label class="field">Personality (shared by every preset) <textarea name="host_prompt" rows="4"></textarea></label>
       <div class="grid3">

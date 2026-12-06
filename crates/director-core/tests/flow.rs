@@ -67,13 +67,13 @@ async fn read_line(ws: &mut Ws) -> (String, String) {
     (id, text)
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_flow_with_fake_claude_and_overlay() {
-    // Fake Claude
+/// Fake Claude + director with a fake overlay connected. `tweak` adjusts the settings.
+async fn setup(tweak: impl FnOnce(&mut Settings)) -> (Director, Ws, std::path::PathBuf) {
     let claude_port = free_port();
     let app = Router::new().route("/v1/messages", post(mock_claude));
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", claude_port)).await.unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // Each test sets the same values, so running tests in parallel is fine.
     std::env::set_var("SD_CLAUDE_URL", format!("http://127.0.0.1:{claude_port}/v1/messages"));
     std::env::set_var("SD_SECRET_ANTHROPIC_API_KEY", "test-key");
     std::env::set_var("SD_SECRET_ANAM_API_KEY", "test-anam");
@@ -91,6 +91,7 @@ async fn live_flow_with_fake_claude_and_overlay() {
         p.max_gap_secs = 0.0; // no filler lines during the test
     }
     s.obs.port = free_port(); // nothing listens there
+    tweak(&mut s);
     s.save(&path).unwrap();
 
     let d = Director::new(path);
@@ -103,13 +104,65 @@ async fn live_flow_with_fake_claude_and_overlay() {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k={key}")).await.unwrap();
+    send(&mut ws, serde_json::json!({"type": "hello"})).await;
+    (d, ws, dir)
+}
+
+/// Waits for a specific overlay command, ignoring others.
+async fn expect(ws: &mut Ws, kind: &str, within: Duration) -> Value {
+    let deadline = tokio::time::Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let c = next_cmd(ws, left).await.unwrap_or_else(|| panic!("timed out waiting for {kind}"));
+        if c["type"] == kind {
+            return c;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn seamless_handover_and_fallback() {
+    // 20-second sessions: next session prepared 8 s before the limit.
+    let (d, mut ws, dir) = setup(|s| {
+        s.max_session_seconds = 20;
+        s.handover_mode = director_core::config::HandoverMode::Seamless;
+    })
+    .await;
+    d.start().unwrap();
+    expect(&mut ws, "start_session", Duration::from_secs(3)).await;
+    send(&mut ws, serde_json::json!({"type": "session_started"})).await;
+
+    // ~12 s in: the next session is prepared in the background.
+    let prep = expect(&mut ws, "prepare_handover", Duration::from_secs(16)).await;
+    assert_eq!(prep["mic"], false);
+
+    // He is mid-sentence when the new session becomes ready: no swap until he finishes.
+    d.say("Hello".into());
+    let (id, _) = read_line(&mut ws).await;
+    send(&mut ws, serde_json::json!({"type": "handover_ready"})).await;
+    assert!(next_cmd(&mut ws, Duration::from_millis(900)).await.is_none(), "must not swap mid-sentence");
+    send(&mut ws, serde_json::json!({"type": "speech_done", "id": id})).await;
+    expect(&mut ws, "commit_handover", Duration::from_secs(2)).await;
+    send(&mut ws, serde_json::json!({"type": "session_started"})).await;
+
+    // Next cycle: the plan refuses a second session -> quick restart between sentences instead.
+    expect(&mut ws, "prepare_handover", Duration::from_secs(16)).await;
+    send(&mut ws, serde_json::json!({"type": "handover_failed", "reason": "session token failed (429): too many concurrent sessions"})).await;
+    expect(&mut ws, "start_session", Duration::from_secs(8)).await;
+    assert_eq!(d.status().handover, "quick restart");
+
+    d.stop();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_flow_with_fake_claude_and_overlay() {
+    let (d, mut ws, dir) = setup(|_| {}).await;
+    let port = d.settings().server_port;
 
     // Wrong key is refused.
     assert!(tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k=nope")).await.is_err());
-
-    // Fake overlay connects.
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k={key}")).await.unwrap();
-    send(&mut ws, serde_json::json!({"type": "hello"})).await;
 
     d.start().unwrap();
     let cmd = next_cmd(&mut ws, Duration::from_secs(3)).await.expect("start_session");

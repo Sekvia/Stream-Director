@@ -9,6 +9,7 @@ use crate::config::{FeedKind, LookTarget, Preset, Settings};
 use crate::events::*;
 use crate::memory::Memory;
 use crate::secrets::{self, SecretKey};
+use crate::session::{ClockAction, SessionClock};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -366,6 +367,9 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
     let mut summary_inflight = false;
     let mut restart_session_at: Option<f64> = None;
     let mut last_status = -10.0_f64;
+    let mut clock = SessionClock::default();
+    let (conc_tx, mut conc_rx) = mpsc::unbounded_channel::<Option<u32>>();
+    let mut concurrency_asked = false;
 
     inner.log(
         LogLevel::Info,
@@ -431,16 +435,36 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                         }
                     }
                     OverlayEvent::SessionStarted => {
+                        let handover = matches!(clock.phase, crate::session::Phase::Swapping { .. });
                         restart_session_at = None;
+                        clock.on_started(now());
                         inner.update_status(|st| st.avatar_live = true);
-                        inner.log(LogLevel::Info, "Avatar is live".into());
+                        inner.log(LogLevel::Info, if handover { "Switched to a fresh avatar session".into() } else { "Avatar is live".into() });
                     }
                     OverlayEvent::SessionEnded { reason } => {
                         inner.update_status(|st| st.avatar_live = false);
+                        if let Some(limit) = clock.on_ended(now(), &settings) {
+                            inner.log(LogLevel::Info, format!("Detected your plan's session length: {} minutes", (limit / 60.0).round()));
+                        }
                         if !settings.dry_run && inner.session_wanted.lock().unwrap().is_some() {
                             inner.log(LogLevel::Warn, format!("Avatar session ended ({reason}); restarting"));
                             restart_session_at = Some(now() + 2.0);
                         }
+                    }
+                    OverlayEvent::HandoverReady => {
+                        clock.on_ready();
+                        inner.log(LogLevel::Info, "Next avatar session is ready; swapping at the next pause".into());
+                    }
+                    OverlayEvent::HandoverFailed { reason } => {
+                        clock.on_failed(&reason);
+                        inner.log(
+                            LogLevel::Warn,
+                            if clock.seamless_unavailable {
+                                format!("Seamless handover isn't possible on this plan ({reason}); using quick restarts")
+                            } else {
+                                format!("Seamless handover failed ({reason}); doing a quick restart this time")
+                            },
+                        );
                     }
                     OverlayEvent::Hello | OverlayEvent::Error { .. } => {}
                 },
@@ -501,6 +525,17 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                 }
             }
 
+            Some(c) = conc_rx.recv() => {
+                clock.concurrency = c;
+                if let Some(c) = c {
+                    let strategy = clock.strategy(&settings);
+                    inner.log(LogLevel::Info, format!(
+                        "Anam plan allows {c} session(s) at once; session handover: {} (about {} min per session)",
+                        strategy.label(), (clock.limit(&settings) / 60.0).round()
+                    ));
+                }
+            }
+
             Some(summary) = summary_rx.recv() => {
                 summary_inflight = false;
                 if !summary.trim().is_empty() {
@@ -520,6 +555,47 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     }
                 }
 
+                // Ask Anam once how many sessions the plan allows (decides seamless vs quick restart).
+                if !settings.dry_run && !concurrency_asked {
+                    concurrency_asked = true;
+                    let (inner2, tx) = (inner.clone(), conc_tx.clone());
+                    tokio::spawn(async move {
+                        let limit = match secrets::get(SecretKey::Anam) {
+                            Some(key) => crate::anam::concurrency_limit(&inner2.http, &key).await.ok(),
+                            None => None,
+                        };
+                        let _ = tx.send(limit);
+                    });
+                }
+
+                // Stay ahead of the session time limit.
+                if !settings.dry_run {
+                    match clock.tick(t, &settings, speaking.is_some()) {
+                        Some(ClockAction::Prepare) => {
+                            inner.log(LogLevel::Info, "Session limit coming up: starting the next avatar session in the background".into());
+                            let _ = inner.overlay_tx.send(OverlayCommand::PrepareHandover { mic: settings.mic_mode });
+                        }
+                        Some(ClockAction::Commit) => {
+                            if let Some(sp) = speaking.as_mut() {
+                                sp.overlay_done = true; // the old session is closing; don't wait for it
+                            }
+                            let _ = inner.overlay_tx.send(OverlayCommand::CommitHandover);
+                        }
+                        Some(ClockAction::Restart) => {
+                            inner.log(LogLevel::Info, "Session limit coming up: quick restart between sentences".into());
+                            if let Some(sp) = speaking.as_mut() {
+                                sp.overlay_done = true;
+                            }
+                            inner.set_session(Some(settings.mic_mode));
+                        }
+                        Some(ClockAction::Cancel) => {
+                            inner.log(LogLevel::Warn, "Next avatar session was too slow to start; doing a quick restart instead".into());
+                            let _ = inner.overlay_tx.send(OverlayCommand::CancelHandover);
+                        }
+                        None => {}
+                    }
+                }
+
                 // Has the current line finished?
                 if let Some(sp) = &speaking {
                     let finished = !sp.generating
@@ -535,7 +611,21 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     last_status = t;
                     let rate = memory.chat_rate_per_min(t);
                     let is_speaking = speaking.is_some();
-                    inner.update_status(|st| { st.chat_rate_per_min = rate; st.speaking = is_speaking; st.quiet = quiet; });
+                    let left = if settings.dry_run { None } else { clock.secs_left(t, &settings).map(|s| s as u32) };
+                    let handover = if settings.dry_run {
+                        String::new()
+                    } else if clock.concurrency.is_none() && settings.handover_mode == crate::config::HandoverMode::Auto {
+                        "detecting".to_string()
+                    } else {
+                        clock.strategy(&settings).label().to_string()
+                    };
+                    inner.update_status(|st| {
+                        st.chat_rate_per_min = rate;
+                        st.speaking = is_speaking;
+                        st.quiet = quiet;
+                        st.session_secs_left = left;
+                        st.handover = handover;
+                    });
                 }
 
                 // Running summary with the slow model
@@ -549,7 +639,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     spawn_summary(inner.clone(), req, summary_tx.clone());
                 }
 
-                if quiet || t < pause_until || speaking.is_some() {
+                if quiet || t < pause_until || speaking.is_some() || (!settings.dry_run && clock.holds_lines()) {
                     continue;
                 }
 

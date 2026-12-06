@@ -19,5 +19,6 @@ pub mod events;
 pub mod memory;
 pub mod secrets;
 pub mod server;
+pub mod session;
 
 pub use engine::Director;

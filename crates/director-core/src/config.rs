@@ -108,6 +108,21 @@ pub enum FeedKind {
     ObsSource { source_name: String },
 }
 
+/// What to do before an avatar session hits its time limit (plan limit, or Anam's 2-hour maximum).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HandoverMode {
+    /// Seamless if the plan allows 2+ sessions at once, otherwise a quick restart between sentences.
+    #[default]
+    Auto,
+    /// Start the next session in the background and swap to it between sentences (no gap).
+    Seamless,
+    /// Restart between sentences (a few seconds without the avatar, but never mid-sentence).
+    QuickRestart,
+    /// Do nothing early; just reconnect after Anam ends the session.
+    Off,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct ObsSettings {
@@ -132,6 +147,9 @@ pub struct Settings {
     pub cutout_avatar_id: String,
     /// 0 = up to the plan limit.
     pub max_session_seconds: u32,
+    pub handover_mode: HandoverMode,
+    /// Your plan's conversation length in minutes. 0 = detect automatically.
+    pub session_limit_minutes: u32,
 
     // --- Host ---
     /// The host's core personality, shared by every preset.
@@ -176,6 +194,8 @@ impl Default for Settings {
             anam_voice_id: String::new(),
             cutout_avatar_id: String::new(),
             max_session_seconds: 0,
+            handover_mode: HandoverMode::Auto,
+            session_limit_minutes: 0,
             host_prompt: DEFAULT_HOST_PROMPT.into(),
             language: "en".into(),
             emotion_cues: false,

@@ -7,20 +7,23 @@
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
   #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
   video, canvas { display: block; }
+  /* Two stacked videos: the live session and, during a handover, the next one warming up behind it. */
+  .av { position: absolute; transition: opacity .45s ease; }
   /* Plain video, fills the source */
-  body.raw #av { width: 100%; height: 100%; object-fit: cover; }
+  body.raw .av { inset: 0; width: 100%; height: 100%; object-fit: cover; }
   /* Circle bubble */
-  body.bubble #av {
+  body.bubble .av {
     width: min(100vw, 100vh); height: min(100vw, 100vh);
     object-fit: cover; object-position: 50% 30%; border-radius: 50%;
   }
   /* Rounded rectangle frame */
-  body.rounded #av { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; border-radius: 28px; }
-  /* Cut-out: video hidden, keyed canvas shown */
-  body.cutout #av { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  body.rounded .av { inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; border-radius: 28px; }
+  /* Cut-out: videos hidden, keyed canvas shown */
+  body.cutout .av { width: 1px; height: 1px; opacity: 0 !important; pointer-events: none; }
   body:not(.cutout) #key { display: none; }
   #key { width: 100%; height: 100%; object-fit: contain; }
-  #av.hidden, #key.hidden { visibility: hidden; }
+  .av.hidden { opacity: 0; }
+  #key.hidden { visibility: hidden; }
   #debug {
     position: fixed; left: 6px; bottom: 6px; max-width: 90vw;
     font: 12px/1.35 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.6);
@@ -31,7 +34,8 @@
 </head>
 <body>
   <div id="stage">
-    <video id="av" class="hidden" autoplay playsinline></video>
+    <video id="avA" class="av hidden" autoplay playsinline></video>
+    <video id="avB" class="av hidden" autoplay playsinline></video>
     <canvas id="key" class="hidden"></canvas>
   </div>
   <div id="debug"></div>
