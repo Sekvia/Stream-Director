@@ -290,14 +290,30 @@ compare. The feed meters on the Live tab show each feed's change and whether it 
 Settings › Chat:
 
 - **Twitch channel**: your channel name. No key needed (chat is read anonymously).
-- **YouTube live video**: the URL or ID of the live stream, plus a YouTube Data API key (Settings › API keys).
-  Messages already in chat when you start are skipped, so the host doesn't answer old messages.
+- **YouTube channel**: your channel, e.g. `@yourchannel` (or a channel URL, or one specific live video), plus a
+  YouTube Data API key (see below). Enter it once: when you press Start, the app finds your current live stream by
+  itself, waits if you're not live yet, and picks up your next stream after one ends. Messages already in chat when it
+  connects are skipped, so the host doesn't answer old messages.
 - **Kick channel**: your channel name. No key needed (chat is read anonymously, through the same public connection
   kick.com's website uses). The app looks up the channel's chatroom number the first time and remembers it. If Kick's
   website protection blocks that lookup, the log tells you to open `https://kick.com/api/v2/channels/<your-channel>`
   in your browser, find `"chatroom":{"id":` and enter that number in **Kick chatroom ID**.
   Kick occasionally changes the public key for its chat; the log then says the key was rejected. An app update
   ships the new key; until then it can be entered in **Kick chat key**.
+
+**Which chats to read** is chosen per stream with the **Chat** tick boxes on the Live tab (YouTube, Twitch, Kick).
+Untick a platform you're not streaming on today: the app then doesn't contact it at all (and uses no YouTube
+quota), while your channel stays saved for next time.
+
+**YouTube Data API key** (free): in the [Google Cloud Console](https://console.cloud.google.com) create a project,
+open *APIs & Services › Library*, enable **YouTube Data API v3**, then *Credentials › Create credentials › API key*.
+Restrict the key to the YouTube Data API v3 and paste it into Settings.
+
+**YouTube quota:** the free quota is 10,000 units a day. Reading chat costs 5 units per check and the app checks every
+10 seconds, about 1,800 units an hour, so it covers about **5.5 hours of streaming a day**. Finding your live stream
+costs 2 units per check (every 30 seconds, every 2 minutes after you've been offline for 10 minutes). More quota is
+free but needs Google's review: the
+[Audit and Quota Extension Form](https://support.google.com/youtube/contact/yt_api_form).
 
 Messages that aren't worth an answer are filtered out ("lol", single emotes, `!commands`), and messages older than
 90 seconds are dropped.
@@ -340,7 +356,7 @@ The Avatar chip on the Live tab shows the time left in the current session.
   [anam.ai/pricing](https://anam.ai/pricing)). Test mode uses no Anam minutes. Press **Stop** when you're done.
 - **Claude**: each line sends one screenshot (about 1,200 tokens at 1280 px) plus a little text; with the fast model
   this is typically a few cents per hour of streaming. Summaries add a little.
-- **YouTube Data API**: free within Google's daily quota; the app polls at most every 5 seconds.
+- **YouTube Data API**: free; the daily quota covers about 5.5 hours of streaming with chat (see *Chat*).
 
 ## Privacy and security
 

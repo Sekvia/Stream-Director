@@ -1189,7 +1189,12 @@ fn sync_chat(
     tx: &mpsc::Sender<IncomingChat>,
     log: &Logger,
 ) {
-    let twitch = s.twitch_channel.trim().to_string();
+    // A chat that's switched off on the Live tab is treated like an empty channel: its reader stops.
+    let twitch = if s.chat_twitch {
+        s.twitch_channel.trim().to_string()
+    } else {
+        String::new()
+    };
     if tasks
         .twitch
         .as_ref()
@@ -1206,7 +1211,11 @@ fn sync_chat(
             ));
         }
     }
-    let yt = s.youtube_video.trim().to_string();
+    let yt = if s.chat_youtube {
+        s.youtube_video.trim().to_string()
+    } else {
+        String::new()
+    };
     if tasks
         .youtube
         .as_ref()
@@ -1231,7 +1240,11 @@ fn sync_chat(
             }
         }
     }
-    let kick_channel = s.kick_channel.trim().to_string();
+    let kick_channel = if s.chat_kick {
+        s.kick_channel.trim().to_string()
+    } else {
+        String::new()
+    };
     // Restart the reader when any of its settings change.
     let kick_id = if kick_channel.is_empty() {
         String::new()

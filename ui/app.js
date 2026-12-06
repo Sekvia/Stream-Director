@@ -156,7 +156,27 @@ function renderPresetSelects() {
   fillPresetForm();
   $("#liveDry").checked = S.dry_run;
   $("#liveMic").checked = S.mic_mode;
+  renderChatToggles();
 }
+
+// Which chats to read this stream. A platform without a channel in Settings can't be switched on.
+const CHAT_FIELDS = { youtube: ["youtube_video", "chat_youtube"], twitch: ["twitch_channel", "chat_twitch"], kick: ["kick_channel", "chat_kick"] };
+function renderChatToggles() {
+  $$(".chatToggles [data-platform]").forEach((label) => {
+    const [channelField, onField] = CHAT_FIELDS[label.dataset.platform];
+    const configured = !!(S[channelField] || "").trim();
+    const box = $("input", label);
+    box.disabled = !configured;
+    box.checked = configured && S[onField];
+    label.classList.toggle("off", !configured);
+    label.title = configured ? `Read ${label.textContent.trim()} chat this stream` : "Set your channel in Settings › Chat first";
+  });
+}
+$$(".chatToggles [data-platform] input").forEach((box) => box.addEventListener("change", async () => {
+  const platform = box.closest("[data-platform]").dataset.platform;
+  S[CHAT_FIELDS[platform][1]] = box.checked;
+  await saveSettings(`${platform[0].toUpperCase() + platform.slice(1)} chat ${box.checked ? "on" : "off"}`);
+}));
 function fillPresetForm() {
   const p = S.presets.find((x) => x.id === editingPreset);
   if (!p) return;

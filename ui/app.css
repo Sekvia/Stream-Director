@@ -45,6 +45,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #4a5266
 .switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
 .switch input { width: auto; }
 .controls, .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.chatToggles { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); }
+.chatToggles .switch.off { opacity: .45; cursor: not-allowed; }
 .say { display: flex; gap: 8px; margin-bottom: 12px; }
 .say button { white-space: nowrap; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }

@@ -178,6 +178,10 @@ pub struct Settings {
     pub youtube_video: String,
     /// Kick channel name.
     pub kick_channel: String,
+    /// Which chats to read this stream (Live tab). Channel settings are kept when a chat is switched off.
+    pub chat_youtube: bool,
+    pub chat_twitch: bool,
+    pub chat_kick: bool,
     /// Kick chatroom ID, only needed if looking it up from the channel name fails (0 = automatic).
     pub kick_chatroom_id: u64,
     /// Override for Kick's public chat key, if Kick changes it before an app update (empty = built-in).
@@ -220,6 +224,9 @@ impl Default for Settings {
             twitch_channel: String::new(),
             youtube_video: String::new(),
             kick_channel: String::new(),
+            chat_youtube: true,
+            chat_twitch: true,
+            chat_kick: true,
             kick_chatroom_id: 0,
             kick_chat_key: String::new(),
             kick_chatroom_found: String::new(),

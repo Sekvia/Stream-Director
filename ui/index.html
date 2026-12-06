@@ -34,6 +34,11 @@
       </label>
       <label class="switch"><input type="checkbox" id="liveDry" /> <span>Test mode (no avatar)</span></label>
       <label class="switch"><input type="checkbox" id="liveMic" /> <span>Co-host mic</span></label>
+      <span class="chatToggles">Chat:
+        <label class="switch" data-platform="youtube"><input type="checkbox" /> <span>YouTube</span></label>
+        <label class="switch" data-platform="twitch"><input type="checkbox" /> <span>Twitch</span></label>
+        <label class="switch" data-platform="kick"><input type="checkbox" /> <span>Kick</span></label>
+      </span>
     </div>
     <form id="sayForm" class="say">
       <input id="sayText" placeholder="Type something for the host to say right now…" autocomplete="off" />
@@ -169,7 +174,7 @@
       <h3>Chat</h3>
       <div class="grid3">
         <label class="field">Twitch channel <input name="twitch_channel" placeholder="channel name" /></label>
-        <label class="field">YouTube live video (URL or ID) <input name="youtube_video" placeholder="https://youtube.com/live/…" /></label>
+        <label class="field">YouTube channel (or one live video) <input name="youtube_video" placeholder="@yourchannel" /></label>
         <label class="field">Kick channel <input name="kick_channel" placeholder="channel name" /></label>
         <label class="field">Kick chatroom ID (only if the log asks for it) <input name="kick_chatroom_id" type="number" min="0" placeholder="0 = find it automatically" /></label>
         <label class="field">Kick chat key (advanced, leave empty) <input name="kick_chat_key" placeholder="only if Kick changes its key before an update" /></label>
