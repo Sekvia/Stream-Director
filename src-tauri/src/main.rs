@@ -19,8 +19,9 @@ struct AppState {
 
 type CmdResult<T> = Result<T, String>;
 
+/// Error text for the control panel, including the underlying cause ("… : caused by").
 fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
+    format!("{e:#}")
 }
 
 #[tauri::command]

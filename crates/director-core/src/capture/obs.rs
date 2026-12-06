@@ -9,12 +9,21 @@ pub struct Obs {
 
 impl Obs {
     pub async fn connect(host: &str, port: u16, password: Option<String>) -> anyhow::Result<Self> {
-        let client = tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            Client::connect(host, port, password),
-        )
-        .await
-        .map_err(|_| anyhow::anyhow!("OBS did not answer on {host}:{port} (is OBS open, with Tools > WebSocket Server Settings enabled?)"))??;
+        let not_reachable = || {
+            anyhow::anyhow!(
+                "OBS isn't answering on {host}:{port}. Is OBS open, and is \"Enable WebSocket server\" ticked in Tools > WebSocket Server Settings?"
+            )
+        };
+        let client = tokio::time::timeout(std::time::Duration::from_secs(5), Client::connect(host, port, password))
+            .await
+            .map_err(|_| not_reachable())?
+            .map_err(|e| match e {
+                obws::error::Error::Connect(_) | obws::error::Error::Timeout => not_reachable(),
+                obws::error::Error::Handshake(_) => anyhow::anyhow!(
+                    "OBS refused the connection: check the WebSocket password in Settings (OBS > Tools > WebSocket Server Settings > Show Connect Info)"
+                ),
+                other => anyhow::anyhow!("OBS: {other}"),
+            })?;
         Ok(Self { client })
     }
 
