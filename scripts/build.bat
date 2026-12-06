@@ -2,6 +2,10 @@
 title Stream Director - build installer
 cd /d "%~dp0\.."
 echo.
+echo  Getting the latest version from GitHub...
+git pull --ff-only
+if errorlevel 1 echo  (Could not update from GitHub - building the version already here.)
+echo.
 echo  Building Stream Director (the first build takes 5-15 minutes, later ones are faster)...
 echo.
 "%USERPROFILE%\.cargo\bin\cargo.exe" tauri build

@@ -59,17 +59,21 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
     format!(
         "{host}\n\n# THIS STREAM\n{style}\n\n# HOW YOU SPEAK\n\
 - Everything you write is spoken aloud by your avatar, live, right now. Write only the words to say.\n\
-- Speak {lang}. At most {words} words. One or two short sentences. No lists, no markdown.\n\
+- Speak {lang}. Aim for about {aim} words, never more than {words}. One or two short sentences. No lists, no markdown.\n\
 - {cues}\n\
 - Talk to the viewers, not about \"the screenshot\" or \"the image\". Say \"on the left feed\" or use the feed's label instead.\n\
+- Sound like a person, not a template: vary how you start every line. Don't open with \"Chat,\", \"Alright\", \"Okay\" or \"So\", and don't reuse phrases from your recent lines.\n\
+- Don't end every line with a question. Ask the audience something only now and then, when it's natural.\n\
+- YOUR chat is only the chat messages given to you in text. Any chat, comments or usernames visible on screen belong to the stream or page being shown; call it \"their chat\" or \"the comments\", never treat it as your viewers.\n\
 - Don't repeat what you said recently; move the conversation forward.\n\
 - Address chatters by their name when you answer them. Ignore spam and anything hateful; never repeat slurs.\n\
-- Be honest: describe what you can actually see, never invent names, numbers or events, and attribute claims from chat (\"chat says...\").\n\
+- Only state what you can see or know; never invent names, numbers or events, and attribute claims from chat (\"chat says...\"). Don't announce that you can't confirm things; just leave out what you don't know.\n\
 - If there is genuinely nothing worth saying, reply with exactly {skip}",
         host = s.host_prompt.trim(),
         style = p.style_prompt.trim(),
         lang = language_name(&s.language),
         words = p.max_words,
+        aim = (p.max_words * 2 / 3).max(8),
         cues = cues,
         skip = SKIP_TOKEN,
     )
@@ -145,7 +149,8 @@ pub fn user_prompt(c: &PromptContext) -> String {
             chat_lines(&c.chat_to_answer)
         )),
         Action::Filler { .. } => out.push_str(
-            "It has been quiet for a while. Say something to keep the stream alive: a remark on the screen, a question to chat, or a quick thought.",
+            "Keep the stream alive with something fresh: a remark on a detail of the screen you haven't mentioned, a related story or opinion, or a joke. \
+Don't mention that it's quiet, and don't ask chat for anything unless you haven't asked in your last few lines.",
         ),
     }
     out
