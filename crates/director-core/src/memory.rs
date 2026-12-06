@@ -51,7 +51,11 @@ impl Memory {
     pub fn pending_chat(&self, now: f64) -> Vec<&ChatMessage> {
         self.chat
             .iter()
-            .filter(|m| m.id > self.answered_up_to && now - m.at <= CHAT_FRESH_SECS && worth_answering(&m.text))
+            .filter(|m| {
+                m.id > self.answered_up_to
+                    && now - m.at <= CHAT_FRESH_SECS
+                    && worth_answering(&m.text)
+            })
             .collect()
     }
 
@@ -67,7 +71,11 @@ impl Memory {
     }
 
     pub fn chat_rate_per_min(&self, now: f64) -> f32 {
-        let count = self.chat.iter().filter(|m| now - m.at <= RATE_WINDOW_SECS).count();
+        let count = self
+            .chat
+            .iter()
+            .filter(|m| now - m.at <= RATE_WINDOW_SECS)
+            .count();
         (count as f64 * 60.0 / RATE_WINDOW_SECS) as f32
     }
 
@@ -97,7 +105,8 @@ impl Memory {
 
 /// Filters out spam that isn't worth a reply: single emotes, "lol", repeated characters, bot commands.
 pub fn worth_answering(text: &str) -> bool {
-    let t = text.trim();
+    let without_emotes = strip_emote_names(text);
+    let t = without_emotes.trim();
     if t.starts_with('!') {
         return false;
     }
@@ -111,8 +120,24 @@ pub fn worth_answering(text: &str) -> bool {
         return false;
     }
     // "aaaaaaa" or "hahahaha"
-    let distinct: std::collections::HashSet<char> = lower.chars().filter(|c| c.is_alphabetic()).collect();
+    let distinct: std::collections::HashSet<char> =
+        lower.chars().filter(|c| c.is_alphabetic()).collect();
     distinct.len() >= 3
+}
+
+/// Removes ":EmoteName:" tokens (how Kick emotes arrive), so emote-only messages count as noise.
+fn strip_emote_names(text: &str) -> String {
+    text.split_whitespace()
+        .flat_map(|word| word.split("::").map(str::to_string).collect::<Vec<_>>())
+        .filter(|w| {
+            let inner = w.trim_matches(':');
+            !(w.starts_with(':')
+                && w.ends_with(':')
+                && w.len() > 2
+                && inner.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -121,7 +146,13 @@ mod tests {
     use crate::events::Platform;
 
     fn msg(id: u64, at: f64, text: &str) -> ChatMessage {
-        ChatMessage { id, platform: Platform::Twitch, author: "viewer".into(), text: text.into(), at }
+        ChatMessage {
+            id,
+            platform: Platform::Twitch,
+            author: "viewer".into(),
+            text: text.into(),
+            at,
+        }
     }
 
     #[test]
@@ -141,6 +172,9 @@ mod tests {
         assert!(!worth_answering("hahahahaha"));
         assert!(!worth_answering("😂😂"));
         assert!(worth_answering("how long have you been editing this?"));
+        assert!(!worth_answering(":CaptFail: :KEKW:"));
+        assert!(!worth_answering(":A::B:"));
+        assert!(worth_answering(":CaptFail: is that real though?"));
     }
 
     #[test]

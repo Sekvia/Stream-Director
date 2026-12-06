@@ -9,14 +9,24 @@ use tokio_tungstenite::tungstenite::Message;
 
 const URL: &str = "wss://irc-ws.chat.twitch.tv:443";
 
-pub fn spawn(channel: String, tx: mpsc::Sender<IncomingChat>, log: Logger) -> tokio::task::JoinHandle<()> {
+pub fn spawn(
+    channel: String,
+    tx: mpsc::Sender<IncomingChat>,
+    log: Logger,
+) -> tokio::task::JoinHandle<()> {
     let channel = channel.trim().trim_start_matches('#').to_lowercase();
     tokio::spawn(async move {
         let mut backoff = 2;
         loop {
             match run(&channel, &tx, &log).await {
-                Ok(()) => log(LogLevel::Warn, "Twitch chat disconnected, reconnecting".into()),
-                Err(e) => log(LogLevel::Warn, format!("Twitch chat: {e}. Retrying in {backoff}s")),
+                Ok(()) => log(
+                    LogLevel::Warn,
+                    "Twitch chat disconnected, reconnecting".into(),
+                ),
+                Err(e) => log(
+                    LogLevel::Warn,
+                    format!("Twitch chat: {e}. Retrying in {backoff}s"),
+                ),
             }
             if tx.is_closed() {
                 return;
@@ -44,7 +54,9 @@ async fn run(channel: &str, tx: &mpsc::Sender<IncomingChat>, log: &Logger) -> an
         let Message::Text(text) = msg? else { continue };
         for line in text.lines() {
             if line.starts_with("PING") {
-                write.send(Message::Text(line.replacen("PING", "PONG", 1).into())).await?;
+                write
+                    .send(Message::Text(line.replacen("PING", "PONG", 1).into()))
+                    .await?;
             } else if let Some(m) = parse_privmsg(line) {
                 if tx.send(m).await.is_err() {
                     return Ok(());
@@ -77,7 +89,11 @@ pub fn parse_privmsg(line: &str) -> Option<IncomingChat> {
         .strip_prefix("\u{1}ACTION ")
         .and_then(|t| t.strip_suffix('\u{1}'))
         .unwrap_or(text);
-    Some(IncomingChat { platform: Platform::Twitch, author: display.to_string(), text: text.to_string() })
+    Some(IncomingChat {
+        platform: Platform::Twitch,
+        author: display.to_string(),
+        text: text.to_string(),
+    })
 }
 
 #[cfg(test)]

@@ -18,13 +18,19 @@ pub fn spawn(
     tokio::spawn(async move {
         let http = reqwest::Client::new();
         let Some(video_id) = video_id_from(&video) else {
-            log(LogLevel::Error, format!("YouTube: could not find a video ID in \"{video}\""));
+            log(
+                LogLevel::Error,
+                format!("YouTube: could not find a video ID in \"{video}\""),
+            );
             return;
         };
         loop {
             match run(&http, &video_id, &api_key, &tx, &log).await {
                 Ok(()) => return,
-                Err(e) => log(LogLevel::Warn, format!("YouTube chat: {e}. Retrying in 30s")),
+                Err(e) => log(
+                    LogLevel::Warn,
+                    format!("YouTube chat: {e}. Retrying in 30s"),
+                ),
             }
             if tx.is_closed() {
                 return;
@@ -34,12 +40,21 @@ pub fn spawn(
     })
 }
 
-async fn get_json(http: &reqwest::Client, url: &str, query: &[(&str, &str)]) -> anyhow::Result<Value> {
+async fn get_json(
+    http: &reqwest::Client,
+    url: &str,
+    query: &[(&str, &str)],
+) -> anyhow::Result<Value> {
     let resp = http.get(url).query(query).send().await?;
     let status = resp.status();
     let v: Value = resp.json().await.context("bad response from YouTube")?;
     if !status.is_success() {
-        return Err(anyhow!("{} ({status})", v["error"]["message"].as_str().unwrap_or("YouTube API error")));
+        return Err(anyhow!(
+            "{} ({status})",
+            v["error"]["message"]
+                .as_str()
+                .unwrap_or("YouTube API error")
+        ));
     }
     Ok(v)
 }
@@ -51,7 +66,16 @@ async fn run(
     tx: &mpsc::Sender<IncomingChat>,
     log: &Logger,
 ) -> anyhow::Result<()> {
-    let v = get_json(http, &format!("{API}/videos"), &[("part", "liveStreamingDetails"), ("id", video_id), ("key", key)]).await?;
+    let v = get_json(
+        http,
+        &format!("{API}/videos"),
+        &[
+            ("part", "liveStreamingDetails"),
+            ("id", video_id),
+            ("key", key),
+        ],
+    )
+    .await?;
     let chat_id = v["items"][0]["liveStreamingDetails"]["activeLiveChatId"]
         .as_str()
         .ok_or_else(|| anyhow!("video {video_id} has no active live chat (is the stream live?)"))?
@@ -74,12 +98,20 @@ async fn run(
         // The first page is old history: skip it so the host doesn't answer stale messages.
         if !first {
             for item in v["items"].as_array().into_iter().flatten() {
-                let text = item["snippet"]["displayMessage"].as_str().unwrap_or_default();
-                let author = item["authorDetails"]["displayName"].as_str().unwrap_or("viewer");
+                let text = item["snippet"]["displayMessage"]
+                    .as_str()
+                    .unwrap_or_default();
+                let author = item["authorDetails"]["displayName"]
+                    .as_str()
+                    .unwrap_or("viewer");
                 if text.is_empty() {
                     continue;
                 }
-                let m = IncomingChat { platform: Platform::Youtube, author: author.into(), text: text.into() };
+                let m = IncomingChat {
+                    platform: Platform::Youtube,
+                    author: author.into(),
+                    text: text.into(),
+                };
                 if tx.send(m).await.is_err() {
                     return Ok(());
                 }
@@ -92,7 +124,10 @@ async fn run(
         }
         page = v["nextPageToken"].as_str().map(str::to_string);
         // Respect YouTube's requested interval, but don't poll faster than every 5s (API quota).
-        let wait = v["pollingIntervalMillis"].as_u64().unwrap_or(5000).max(5000);
+        let wait = v["pollingIntervalMillis"]
+            .as_u64()
+            .unwrap_or(5000)
+            .max(5000);
         tokio::time::sleep(Duration::from_millis(wait)).await;
     }
 }
@@ -100,7 +135,12 @@ async fn run(
 /// Accepts a bare ID or any common YouTube URL form.
 pub fn video_id_from(input: &str) -> Option<String> {
     let s = input.trim();
-    let valid = |id: &str| id.len() == 11 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let valid = |id: &str| {
+        id.len() == 11
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
     if valid(s) {
         return Some(s.to_string());
     }
@@ -113,7 +153,11 @@ pub fn video_id_from(input: &str) -> Option<String> {
     candidates
         .into_iter()
         .flatten()
-        .map(|rest| rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect::<String>())
+        .map(|rest| {
+            rest.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect::<String>()
+        })
         .find(|id| valid(id))
 }
 
@@ -124,9 +168,18 @@ mod tests {
     #[test]
     fn video_ids() {
         assert_eq!(video_id_from("dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
-        assert_eq!(video_id_from("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1").as_deref(), Some("dQw4w9WgXcQ"));
-        assert_eq!(video_id_from("https://youtu.be/dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
-        assert_eq!(video_id_from("https://www.youtube.com/live/dQw4w9WgXcQ?si=x").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(
+            video_id_from("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            video_id_from("https://youtu.be/dQw4w9WgXcQ").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(
+            video_id_from("https://www.youtube.com/live/dQw4w9WgXcQ?si=x").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
         assert_eq!(video_id_from("nope"), None);
     }
 }

@@ -40,14 +40,22 @@ pub fn prepare(img: &DynamicImage, max_width: u32) -> anyhow::Result<Frame> {
     prepare_with_overview(img, max_width, false)
 }
 
-pub fn prepare_with_overview(img: &DynamicImage, max_width: u32, overview: bool) -> anyhow::Result<Frame> {
+pub fn prepare_with_overview(
+    img: &DynamicImage,
+    max_width: u32,
+    overview: bool,
+) -> anyhow::Result<Frame> {
     let scaled = if img.width() > max_width {
         img.resize(max_width, u32::MAX, FilterType::Triangle)
     } else {
         img.clone()
     };
     let small = if overview {
-        Some(encode_jpeg(&scaled.resize(OVERVIEW_WIDTH, u32::MAX, FilterType::Triangle))?)
+        Some(encode_jpeg(&scaled.resize(
+            OVERVIEW_WIDTH,
+            u32::MAX,
+            FilterType::Triangle,
+        ))?)
     } else {
         None
     };
@@ -61,7 +69,9 @@ pub fn prepare_with_overview(img: &DynamicImage, max_width: u32, overview: bool)
 }
 
 fn thumbnail(img: &DynamicImage) -> Vec<u8> {
-    let small: GrayImage = img.resize_exact(THUMB_W, THUMB_H, FilterType::Triangle).to_luma8();
+    let small: GrayImage = img
+        .resize_exact(THUMB_W, THUMB_H, FilterType::Triangle)
+        .to_luma8();
     small.into_raw()
 }
 

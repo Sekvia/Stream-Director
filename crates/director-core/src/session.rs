@@ -69,8 +69,8 @@ pub struct SessionClock {
 /// Plan length guessed from the number of concurrent sessions the plan allows.
 pub fn limit_from_concurrency(c: u32) -> f64 {
     match c {
-        0 | 1 => 180.0,  // Free (Starter is 5 min: set it in Settings if that's your plan)
-        2..=4 => 600.0,  // Explorer
+        0 | 1 => 180.0, // Free (Starter is 5 min: set it in Settings if that's your plan)
+        2..=4 => 600.0, // Explorer
         _ => PLATFORM_MAX_SECS, // Growth and above
     }
 }
@@ -107,12 +107,16 @@ impl SessionClock {
     }
 
     pub fn secs_left(&self, now: f64, s: &Settings) -> Option<f64> {
-        self.started_at.map(|start| (self.limit(s) - (now - start)).max(0.0))
+        self.started_at
+            .map(|start| (self.limit(s) - (now - start)).max(0.0))
     }
 
     /// While true, the host doesn't start new lines (a swap or restart is about to happen).
     pub fn holds_lines(&self) -> bool {
-        matches!(self.phase, Phase::Ready | Phase::PendingRestart | Phase::Swapping { .. })
+        matches!(
+            self.phase,
+            Phase::Ready | Phase::PendingRestart | Phase::Swapping { .. }
+        )
     }
 
     /// Called several times a second. `speaking` = a line is being written or spoken.
@@ -178,7 +182,11 @@ impl SessionClock {
 
     pub fn on_failed(&mut self, reason: &str) {
         let r = reason.to_lowercase();
-        if r.contains("429") || r.contains("concurren") || r.contains("too many") || r.contains("limit") {
+        if r.contains("429")
+            || r.contains("concurren")
+            || r.contains("too many")
+            || r.contains("limit")
+        {
             self.seamless_unavailable = true;
         }
         self.skip_seamless_once = true;
@@ -194,7 +202,11 @@ impl SessionClock {
         if let Some(start) = self.started_at.take() {
             let ran = now - start;
             let expected = self.limit(s);
-            if let Some(k) = KNOWN_LIMITS.iter().copied().find(|k| (ran - k).abs() <= 12.0) {
+            if let Some(k) = KNOWN_LIMITS
+                .iter()
+                .copied()
+                .find(|k| (ran - k).abs() <= 12.0)
+            {
                 if k < expected - 1.0 && s.session_limit_minutes == 0 {
                     self.learned_limit = Some(k);
                     learned = Some(k);
@@ -212,7 +224,10 @@ mod tests {
     use super::*;
 
     fn settings(mode: HandoverMode) -> Settings {
-        Settings { handover_mode: mode, ..Settings::default() }
+        Settings {
+            handover_mode: mode,
+            ..Settings::default()
+        }
     }
 
     #[test]
@@ -246,7 +261,10 @@ mod tests {
     #[test]
     fn seamless_prepares_then_swaps_at_a_pause() {
         let s = settings(HandoverMode::Seamless);
-        let mut c = SessionClock { concurrency: Some(3), ..Default::default() };
+        let mut c = SessionClock {
+            concurrency: Some(3),
+            ..Default::default()
+        };
         c.on_started(0.0); // 600 s limit, lead 45 s
         assert_eq!(c.tick(500.0, &s, false), None);
         assert_eq!(c.tick(556.0, &s, false), Some(ClockAction::Prepare));
@@ -265,7 +283,10 @@ mod tests {
     #[test]
     fn seamless_forces_swap_at_the_last_moment() {
         let s = settings(HandoverMode::Seamless);
-        let mut c = SessionClock { concurrency: Some(3), ..Default::default() };
+        let mut c = SessionClock {
+            concurrency: Some(3),
+            ..Default::default()
+        };
         c.on_started(0.0);
         c.tick(560.0, &s, true);
         c.on_ready();
@@ -276,7 +297,10 @@ mod tests {
     #[test]
     fn slow_or_failed_seamless_falls_back_to_restart() {
         let s = settings(HandoverMode::Seamless);
-        let mut c = SessionClock { concurrency: Some(3), ..Default::default() };
+        let mut c = SessionClock {
+            concurrency: Some(3),
+            ..Default::default()
+        };
         c.on_started(0.0);
         assert_eq!(c.tick(556.0, &s, false), Some(ClockAction::Prepare));
         assert_eq!(c.tick(590.0, &s, false), Some(ClockAction::Cancel));
@@ -289,7 +313,10 @@ mod tests {
     #[test]
     fn quick_restart_waits_for_a_pause() {
         let s = settings(HandoverMode::Auto);
-        let mut c = SessionClock { concurrency: Some(1), ..Default::default() }; // Free: 180 s
+        let mut c = SessionClock {
+            concurrency: Some(1),
+            ..Default::default()
+        }; // Free: 180 s
         c.on_started(0.0);
         assert_eq!(c.tick(150.0, &s, false), None);
         assert_eq!(c.tick(160.0, &s, true), None);
@@ -301,7 +328,10 @@ mod tests {
     #[test]
     fn off_does_nothing() {
         let s = settings(HandoverMode::Off);
-        let mut c = SessionClock { concurrency: Some(1), ..Default::default() };
+        let mut c = SessionClock {
+            concurrency: Some(1),
+            ..Default::default()
+        };
         c.on_started(0.0);
         assert_eq!(c.tick(179.0, &s, false), None);
         assert!(!c.holds_lines());

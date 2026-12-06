@@ -58,14 +58,32 @@ pub async fn serve(director: Director) {
 }
 
 fn js(body: &'static str) -> Response {
-    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], body).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 async fn overlay_page(State(d): State<Director>, Query(q): Query<KeyQuery>) -> Response {
     if !authorized(&d, &q.k) {
-        return (StatusCode::FORBIDDEN, "Wrong or missing overlay key: copy the overlay URL from Stream Director again.").into_response();
+        return (
+            StatusCode::FORBIDDEN,
+            "Wrong or missing overlay key: copy the overlay URL from Stream Director again.",
+        )
+            .into_response();
     }
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], OVERLAY_HTML).into_response()
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        OVERLAY_HTML,
+    )
+        .into_response()
 }
 
 async fn session_token(State(d): State<Director>, Query(q): Query<KeyQuery>) -> Response {
@@ -73,19 +91,31 @@ async fn session_token(State(d): State<Director>, Query(q): Query<KeyQuery>) -> 
         return StatusCode::FORBIDDEN.into_response();
     }
     let Some(key) = secrets::get(SecretKey::Anam) else {
-        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({"error": "No Anam API key saved in Stream Director"}))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "No Anam API key saved in Stream Director"})),
+        )
+            .into_response();
     };
     let s = d.settings();
     match anam::session_token(&d.inner.http, &key, &s, Look::parse(&q.look)).await {
         Ok(token) => Json(serde_json::json!({ "sessionToken": token })).into_response(),
         Err(e) => {
             d.log(LogLevel::Error, format!("{e}"));
-            (StatusCode::BAD_GATEWAY, Json(serde_json::json!({ "error": e.to_string() }))).into_response()
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response()
         }
     }
 }
 
-async fn ws_upgrade(State(d): State<Director>, Query(q): Query<KeyQuery>, ws: WebSocketUpgrade) -> Response {
+async fn ws_upgrade(
+    State(d): State<Director>,
+    Query(q): Query<KeyQuery>,
+    ws: WebSocketUpgrade,
+) -> Response {
     if !authorized(&d, &q.k) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -108,7 +138,9 @@ async fn overlay_socket(d: Director, socket: WebSocket) {
         loop {
             match commands.recv().await {
                 Ok(cmd) => {
-                    let Ok(text) = serde_json::to_string(&cmd) else { continue };
+                    let Ok(text) = serde_json::to_string(&cmd) else {
+                        continue;
+                    };
                     if tx.send(Message::Text(text.into())).await.is_err() {
                         break;
                     }

@@ -7,7 +7,7 @@ your stream and reads your live chat, decides when to say something and what, wr
 [Anam](https://anam.ai) avatar says it out loud, live. It works the same whether OBS is streaming or recording.
 
 - Comments on what's on screen: games, websites, videos, your editing timeline, several live feeds at once
-- Answers your Twitch and YouTube chat by name
+- Answers your Twitch, YouTube and Kick chat by name
 - Different styles for different streams (presets), each fully editable
 - Optional co-host mode: talk to it through your microphone and it answers you
 - Runs as a normal Windows app with a tray icon; your API keys are kept in Windows Credential Manager
@@ -49,7 +49,7 @@ your stream and reads your live chat, decides when to say something and what, wr
 ```
  OBS output / stream windows ──┐
                                ├─> Director (decides) ──> Claude (writes the line) ──> Overlay page in OBS ──> Anam avatar speaks
- YouTube / Twitch chat ────────┘          ▲                                                    │
+ YouTube / Twitch / Kick chat ─┘          ▲                                                    │
                                           └──────────── "finished speaking", your mic ─────────┘
 ```
 
@@ -292,7 +292,12 @@ Settings › Chat:
 - **Twitch channel**: your channel name. No key needed (chat is read anonymously).
 - **YouTube live video**: the URL or ID of the live stream, plus a YouTube Data API key (Settings › API keys).
   Messages already in chat when you start are skipped, so the host doesn't answer old messages.
-- **Kick**: not supported yet.
+- **Kick channel**: your channel name. No key needed (chat is read anonymously, through the same public connection
+  kick.com's website uses). The app looks up the channel's chatroom number the first time and remembers it. If Kick's
+  website protection blocks that lookup, the log tells you to open `https://kick.com/api/v2/channels/<your-channel>`
+  in your browser, find `"chatroom":{"id":` and enter that number in **Kick chatroom ID**.
+  Kick occasionally changes the public key for its chat; the log then says the key was rejected. An app update
+  ships the new key; until then it can be entered in **Kick chat key**.
 
 Messages that aren't worth an answer are filtered out ("lol", single emotes, `!commands`), and messages older than
 90 seconds are dropped.
@@ -356,6 +361,7 @@ The Avatar chip on the Live tab shows the time left in the current session.
 | Host comments on its own avatar | Make sure you're on version 0.2.0 or newer. |
 | Host talks too much / too little | Raise / lower *Min silence* and *Say something after*; raise *Change needed to react*. |
 | Lines too long | Lower *Max words per line*. |
+| Kick chat doesn't connect | See *Chat* (chatroom ID or chat key). |
 | "Can't capture" a feed | The window is minimized, closed, or its title no longer contains the text you set. |
 | Can't start: port in use | Another copy of the app is running (check the tray), or change *Overlay server port*. |
 | Something else | Settings › **Open log folder** and look at `stream-director.log`. |
@@ -404,7 +410,6 @@ Every push to `main` also runs the engine tests ([`.github/workflows/ci.yml`](.g
 
 ### Roadmap
 
-- Kick chat
 - Captions overlay for what the host says
 - OBS actions triggered by the host (switch scenes, show lower thirds)
 - Memory that carries over between streams

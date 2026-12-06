@@ -93,7 +93,9 @@ impl Default for Feed {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             label: String::new(),
-            kind: FeedKind::Window { title_contains: String::new() },
+            kind: FeedKind::Window {
+                title_contains: String::new(),
+            },
             enabled: true,
         }
     }
@@ -132,7 +134,10 @@ pub struct ObsSettings {
 
 impl Default for ObsSettings {
     fn default() -> Self {
-        Self { host: "127.0.0.1".into(), port: 4455 }
+        Self {
+            host: "127.0.0.1".into(),
+            port: 4455,
+        }
     }
 }
 
@@ -171,6 +176,14 @@ pub struct Settings {
     pub twitch_channel: String,
     /// YouTube live video ID or URL.
     pub youtube_video: String,
+    /// Kick channel name.
+    pub kick_channel: String,
+    /// Kick chatroom ID, only needed if looking it up from the channel name fails (0 = automatic).
+    pub kick_chatroom_id: u64,
+    /// Override for Kick's public chat key, if Kick changes it before an app update (empty = built-in).
+    pub kick_chat_key: String,
+    /// Remembered chatroom lookup, "channel:id" (filled in automatically).
+    pub kick_chatroom_found: String,
     pub feeds: Vec<Feed>,
 
     // --- Behaviour ---
@@ -206,6 +219,10 @@ impl Default for Settings {
             obs: ObsSettings::default(),
             twitch_channel: String::new(),
             youtube_video: String::new(),
+            kick_channel: String::new(),
+            kick_chatroom_id: 0,
+            kick_chat_key: String::new(),
+            kick_chatroom_found: String::new(),
             feeds: Vec::new(),
             active_preset: "just_chatting".into(),
             presets: builtin_presets(),

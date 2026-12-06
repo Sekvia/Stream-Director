@@ -44,7 +44,11 @@ mod imp {
         }
         let w = visible_windows()?
             .into_iter()
-            .find(|w| w.title().map(|t| t.to_lowercase().contains(&needle)).unwrap_or(false))
+            .find(|w| {
+                w.title()
+                    .map(|t| t.to_lowercase().contains(&needle))
+                    .unwrap_or(false)
+            })
             .ok_or_else(|| anyhow!("no open window matches \"{title_contains}\""))?;
         Ok(image::DynamicImage::ImageRgba8(w.capture_image()?))
     }
@@ -59,7 +63,9 @@ mod imp {
     }
 
     pub fn capture(_title_contains: &str) -> anyhow::Result<image::DynamicImage> {
-        Err(anyhow::anyhow!("window capture is only supported on Windows"))
+        Err(anyhow::anyhow!(
+            "window capture is only supported on Windows"
+        ))
     }
 }
 

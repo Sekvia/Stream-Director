@@ -33,7 +33,11 @@ impl Obs {
         self.source_screenshot(&scene, width).await
     }
 
-    pub async fn source_screenshot(&self, source: &str, width: u32) -> anyhow::Result<image::DynamicImage> {
+    pub async fn source_screenshot(
+        &self,
+        source: &str,
+        width: u32,
+    ) -> anyhow::Result<image::DynamicImage> {
         let uri = self
             .client
             .sources()

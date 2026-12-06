@@ -1,6 +1,6 @@
 //! Live chat readers. Each one runs as a background task and sends messages into a channel.
-//! Kick is planned next (its chat access needs separate verification).
 
+pub mod kick;
 pub mod twitch;
 pub mod youtube;
 

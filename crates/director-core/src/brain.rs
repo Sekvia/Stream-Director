@@ -102,7 +102,14 @@ pub struct PromptContext<'a> {
 
 fn chat_lines(msgs: &[&ChatMessage]) -> String {
     msgs.iter()
-        .map(|m| format!("- {} ({}): {}", m.author, m.platform.label(), m.text.replace('\n', " ")))
+        .map(|m| {
+            format!(
+                "- {} ({}): {}",
+                m.author,
+                m.platform.label(),
+                m.text.replace('\n', " ")
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -111,15 +118,25 @@ pub fn user_prompt(c: &PromptContext) -> String {
     let mut out = String::new();
     out.push_str(&format!("Stream time: {:.0} minutes.\n", c.elapsed_minutes));
     if !c.summary.trim().is_empty() {
-        out.push_str(&format!("\nWhat has happened on stream so far:\n{}\n", c.summary.trim()));
+        out.push_str(&format!(
+            "\nWhat has happened on stream so far:\n{}\n",
+            c.summary.trim()
+        ));
     }
     if !c.feed_labels.is_empty() && c.feed_labels.len() > 1 {
-        out.push_str(&format!("\nFeeds on screen: {}\n", c.feed_labels.join(" | ")));
+        out.push_str(&format!(
+            "\nFeeds on screen: {}\n",
+            c.feed_labels.join(" | ")
+        ));
     }
     if !c.image_labels.is_empty() {
         out.push_str(&format!(
             "Attached images, in order: {}\n",
-            c.image_labels.iter().map(|l| format!("[{l}]")).collect::<Vec<_>>().join(" ")
+            c.image_labels
+                .iter()
+                .map(|l| format!("[{l}]"))
+                .collect::<Vec<_>>()
+                .join(" ")
         ));
     }
     if !c.recent_lines.is_empty() {
@@ -129,7 +146,10 @@ pub fn user_prompt(c: &PromptContext) -> String {
         }
     }
     if !c.recent_chat.is_empty() {
-        out.push_str(&format!("\nRecent chat (for context):\n{}\n", chat_lines(&c.recent_chat)));
+        out.push_str(&format!(
+            "\nRecent chat (for context):\n{}\n",
+            chat_lines(&c.recent_chat)
+        ));
     }
 
     out.push_str("\n# YOUR TASK NOW\n");
@@ -162,7 +182,12 @@ Don't mention that it's quiet, and don't ask chat for anything unless you haven'
     out
 }
 
-pub fn summary_request(s: &Settings, lines: &[&SaidLine], chat: &[&ChatMessage], previous: &str) -> BrainRequest {
+pub fn summary_request(
+    s: &Settings,
+    lines: &[&SaidLine],
+    chat: &[&ChatMessage],
+    previous: &str,
+) -> BrainRequest {
     let mut text = String::new();
     if !previous.trim().is_empty() {
         text.push_str(&format!("Summary so far:\n{}\n\n", previous.trim()));
@@ -215,7 +240,11 @@ pub async fn stream_reply(
     mut on_text: impl FnMut(&str),
 ) -> anyhow::Result<String> {
     // Development builds only: point at a fake Claude server for automated tests.
-    let url = if cfg!(debug_assertions) { std::env::var("SD_CLAUDE_URL").unwrap_or_else(|_| API_URL.into()) } else { API_URL.into() };
+    let url = if cfg!(debug_assertions) {
+        std::env::var("SD_CLAUDE_URL").unwrap_or_else(|_| API_URL.into())
+    } else {
+        API_URL.into()
+    };
     let resp = http
         .post(url)
         .header("x-api-key", api_key)
@@ -228,13 +257,18 @@ pub async fn stream_reply(
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        return Err(anyhow!("Claude API error {status}: {}", api_error_message(&body)));
+        return Err(anyhow!(
+            "Claude API error {status}: {}",
+            api_error_message(&body)
+        ));
     }
     let mut full = String::new();
     let mut events = resp.bytes_stream().eventsource();
     while let Some(ev) = events.next().await {
         let ev = ev.map_err(|e| anyhow!("Claude stream error: {e}"))?;
-        let Ok(v) = serde_json::from_str::<Value>(&ev.data) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&ev.data) else {
+            continue;
+        };
         match v["type"].as_str() {
             Some("content_block_delta") if v["delta"]["type"] == "text_delta" => {
                 if let Some(t) = v["delta"]["text"].as_str() {
@@ -267,7 +301,10 @@ pub struct SpeechCleaner {
 
 impl SpeechCleaner {
     pub fn new(allow_cues: bool) -> Self {
-        Self { allow_cues, in_tag: false }
+        Self {
+            allow_cues,
+            in_tag: false,
+        }
     }
 
     pub fn push(&mut self, text: &str) -> String {
@@ -299,18 +336,34 @@ mod tests {
     fn prompts_contain_the_essentials() {
         let mut s = Settings::default();
         s.language = "bg".into();
-        let p = builtin_presets().into_iter().find(|p| p.id == "protest").unwrap();
+        let p = builtin_presets()
+            .into_iter()
+            .find(|p| p.id == "protest")
+            .unwrap();
         let sys = system_prompt(&s, &p);
         assert!(sys.contains("Bulgarian"));
         assert!(sys.contains("45 words"));
         assert!(sys.contains(SKIP_TOKEN));
         // The protest preset watches separate windows, where the avatar isn't visible.
         assert!(!sys.contains("You can see yourself"));
-        let gaming = builtin_presets().into_iter().find(|p| p.id == "gaming").unwrap();
+        let gaming = builtin_presets()
+            .into_iter()
+            .find(|p| p.id == "gaming")
+            .unwrap();
         assert!(system_prompt(&s, &gaming).contains("You can see yourself"));
 
-        let chat = ChatMessage { id: 1, platform: Platform::Youtube, author: "Ivan".into(), text: "that's Sofia".into(), at: 1.0 };
-        let line = SaidLine { at: 0.0, source: LineSource::Screen, text: "Big crowd on feed two".into() };
+        let chat = ChatMessage {
+            id: 1,
+            platform: Platform::Youtube,
+            author: "Ivan".into(),
+            text: "that's Sofia".into(),
+            at: 1.0,
+        };
+        let line = SaidLine {
+            at: 0.0,
+            source: LineSource::Screen,
+            text: "Big crowd on feed two".into(),
+        };
         let ctx = PromptContext {
             action: Action::Bridge { feed: 0 },
             feed_labels: vec!["Sofia (@a)".into(), "Plovdiv (@b)".into()],
@@ -337,7 +390,10 @@ mod tests {
             effort: Some("low".into()),
             max_tokens: 100,
             system: "sys".into(),
-            images: vec![ImageInput { label: "Feed A".into(), jpeg_base64: "AAAA".into() }],
+            images: vec![ImageInput {
+                label: "Feed A".into(),
+                jpeg_base64: "AAAA".into(),
+            }],
             text: "hi".into(),
         };
         let b = build_body(&r);

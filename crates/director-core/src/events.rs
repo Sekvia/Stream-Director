@@ -46,12 +46,25 @@ pub enum LineSource {
 #[derive(Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UiEvent {
-    Log { level: LogLevel, text: String },
+    Log {
+        level: LogLevel,
+        text: String,
+    },
     /// A line the host is saying. Sent repeatedly while it streams in (`done` = finished).
-    Line { id: String, source: LineSource, text: String, done: bool, latency_ms: Option<u64> },
-    Chat { message: ChatMessage },
+    Line {
+        id: String,
+        source: LineSource,
+        text: String,
+        done: bool,
+        latency_ms: Option<u64>,
+    },
+    Chat {
+        message: ChatMessage,
+    },
     Status(Status),
-    FeedScores { scores: Vec<FeedScore> },
+    FeedScores {
+        scores: Vec<FeedScore>,
+    },
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,14 +104,25 @@ pub struct FeedScore {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OverlayCommand {
     /// Start (or restart) the avatar session.
-    StartSession { mic: bool },
+    StartSession {
+        mic: bool,
+    },
     StopSession,
-    SayStart { id: String },
-    SayChunk { id: String, text: String },
-    SayEnd { id: String },
+    SayStart {
+        id: String,
+    },
+    SayChunk {
+        id: String,
+        text: String,
+    },
+    SayEnd {
+        id: String,
+    },
     Interrupt,
     /// Start the next avatar session in the background (hidden) for a seamless swap.
-    PrepareHandover { mic: bool },
+    PrepareHandover {
+        mic: bool,
+    },
     /// Swap to the prepared session now and close the old one.
     CommitHandover,
     /// Throw away the prepared session.
@@ -111,14 +135,24 @@ pub enum OverlayCommand {
 pub enum OverlayEvent {
     Hello,
     SessionStarted,
-    SessionEnded { reason: String },
+    SessionEnded {
+        reason: String,
+    },
     /// The persona finished speaking a line.
-    SpeechDone { id: Option<String> },
+    SpeechDone {
+        id: Option<String>,
+    },
     /// The streamer said something into the mic (co-host mode).
-    HostSaid { text: String },
+    HostSaid {
+        text: String,
+    },
     /// The background session is live and ready to swap in.
     HandoverReady,
     /// The background session could not start (e.g. the plan allows only one session at a time).
-    HandoverFailed { reason: String },
-    Error { text: String },
+    HandoverFailed {
+        reason: String,
+    },
+    Error {
+        text: String,
+    },
 }

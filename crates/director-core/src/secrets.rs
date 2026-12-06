@@ -59,5 +59,8 @@ pub fn set(key: SecretKey, value: &str) -> anyhow::Result<()> {
 
 /// Which keys are saved (never the values themselves).
 pub fn status() -> Vec<(SecretKey, bool)> {
-    SecretKey::ALL.iter().map(|k| (*k, get(*k).is_some())).collect()
+    SecretKey::ALL
+        .iter()
+        .map(|k| (*k, get(*k).is_some()))
+        .collect()
 }

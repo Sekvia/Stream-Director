@@ -3,6 +3,11 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.3.1
+
+- Kick chat: enter your Kick channel in Settings › Chat and the host reads and answers Kick chat too. No login needed.
+- Messages that are only emotes are no longer treated as questions for the host.
+
 ## 0.3.0
 
 - Automatic updates: Stream Director checks for new versions and installs them with one click (only while the director is stopped). Updates are signed and verified.

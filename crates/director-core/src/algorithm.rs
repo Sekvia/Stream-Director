@@ -59,7 +59,8 @@ fn best_feed(input: &DecisionInput) -> Option<(usize, f32)> {
         .enumerate()
         .filter(|(_, f)| f.available)
         .map(|(i, f)| {
-            let score = f.change_since_comment + ROTATION_BONUS_PER_SEC * f.secs_since_comment.min(120.0);
+            let score =
+                f.change_since_comment + ROTATION_BONUS_PER_SEC * f.secs_since_comment.min(120.0);
             (i, score, f.change_since_comment)
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
@@ -70,7 +71,11 @@ fn best_feed(input: &DecisionInput) -> Option<(usize, f32)> {
 pub fn effective_chat_weight(p: &Preset, chat_rate_per_min: f32) -> f32 {
     match p.algorithm {
         Algorithm::Adaptive | Algorithm::FeedRotation => {
-            let busy = if p.chat_busy_rate > 0.0 { p.chat_busy_rate } else { 20.0 };
+            let busy = if p.chat_busy_rate > 0.0 {
+                p.chat_busy_rate
+            } else {
+                20.0
+            };
             let factor = (chat_rate_per_min / busy).clamp(0.25, 1.5);
             (p.chat_weight * factor).min(0.95)
         }
@@ -162,11 +167,19 @@ mod tests {
     }
 
     fn feed(change: f32, secs: f32) -> FeedState {
-        FeedState { change_since_comment: change, secs_since_comment: secs, available: true }
+        FeedState {
+            change_since_comment: change,
+            secs_since_comment: secs,
+            available: true,
+        }
     }
 
     fn base() -> DecisionInput {
-        DecisionInput { secs_since_last_line: 100.0, feeds: vec![feed(0.0, 0.0)], ..Default::default() }
+        DecisionInput {
+            secs_since_last_line: 100.0,
+            feeds: vec![feed(0.0, 0.0)],
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -263,7 +276,14 @@ mod tests {
     fn unavailable_feeds_are_skipped() {
         let p = preset("protest");
         let mut i = base();
-        i.feeds = vec![FeedState { change_since_comment: 0.9, secs_since_comment: 99.0, available: false }, feed(0.0, 0.0)];
+        i.feeds = vec![
+            FeedState {
+                change_since_comment: 0.9,
+                secs_since_comment: 99.0,
+                available: false,
+            },
+            feed(0.0, 0.0),
+        ];
         assert_eq!(decide(&i, &p), Some(Action::Screen { feed: 1 }));
         i.feeds = vec![];
         assert_eq!(decide(&i, &p), None);

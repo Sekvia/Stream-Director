@@ -27,14 +27,22 @@ async fn mock_claude(body: String) -> ([(axum::http::HeaderName, &'static str); 
     } else {
         sse(&["Hello ", "chat, ", "**nice** to ", "see you!"])
     };
-    ([(axum::http::header::CONTENT_TYPE, "text/event-stream")], reply)
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+        reply,
+    )
 }
 
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
-type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 async fn next_cmd(ws: &mut Ws, within: Duration) -> Option<Value> {
     loop {
@@ -52,12 +60,16 @@ async fn send(ws: &mut Ws, v: Value) {
 
 /// Reads one full line from the overlay side. Returns (id, spoken text).
 async fn read_line(ws: &mut Ws) -> (String, String) {
-    let start = next_cmd(ws, Duration::from_secs(5)).await.expect("say_start");
+    let start = next_cmd(ws, Duration::from_secs(5))
+        .await
+        .expect("say_start");
     assert_eq!(start["type"], "say_start", "got {start}");
     let id = start["id"].as_str().unwrap().to_string();
     let mut text = String::new();
     loop {
-        let c = next_cmd(ws, Duration::from_secs(5)).await.expect("chunk or end");
+        let c = next_cmd(ws, Duration::from_secs(5))
+            .await
+            .expect("chunk or end");
         match c["type"].as_str().unwrap() {
             "say_chunk" => text.push_str(c["text"].as_str().unwrap()),
             "say_end" => break,
@@ -76,11 +88,13 @@ fn fake_claude_port() -> u16 {
         let port = std_listener.local_addr().unwrap().port();
         std_listener.set_nonblocking(true).unwrap();
         std::thread::spawn(move || {
-            tokio::runtime::Runtime::new().unwrap().block_on(async move {
-                let listener = tokio::net::TcpListener::from_std(std_listener).unwrap();
-                let app = Router::new().route("/v1/messages", post(mock_claude));
-                axum::serve(listener, app).await.unwrap();
-            })
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(async move {
+                    let listener = tokio::net::TcpListener::from_std(std_listener).unwrap();
+                    let app = Router::new().route("/v1/messages", post(mock_claude));
+                    axum::serve(listener, app).await.unwrap();
+                })
         });
         port
     })
@@ -89,7 +103,10 @@ fn fake_claude_port() -> u16 {
 /// Fake Claude + director with a fake overlay connected. `tweak` adjusts the settings.
 async fn setup(tweak: impl FnOnce(&mut Settings)) -> (Director, Ws, std::path::PathBuf) {
     let claude_port = fake_claude_port();
-    std::env::set_var("SD_CLAUDE_URL", format!("http://127.0.0.1:{claude_port}/v1/messages"));
+    std::env::set_var(
+        "SD_CLAUDE_URL",
+        format!("http://127.0.0.1:{claude_port}/v1/messages"),
+    );
     std::env::set_var("SD_SECRET_ANTHROPIC_API_KEY", "test-key");
     std::env::set_var("SD_SECRET_ANAM_API_KEY", "test-anam");
 
@@ -114,12 +131,17 @@ async fn setup(tweak: impl FnOnce(&mut Settings)) -> (Director, Ws, std::path::P
     let key = d.settings().overlay_key;
     let port = d.settings().server_port;
     for _ in 0..50 {
-        if reqwest::get(format!("http://127.0.0.1:{port}/health")).await.is_ok() {
+        if reqwest::get(format!("http://127.0.0.1:{port}/health"))
+            .await
+            .is_ok()
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k={key}")).await.unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k={key}"))
+        .await
+        .unwrap();
     send(&mut ws, serde_json::json!({"type": "hello"})).await;
     (d, ws, dir)
 }
@@ -129,7 +151,9 @@ async fn expect(ws: &mut Ws, kind: &str, within: Duration) -> Value {
     let deadline = tokio::time::Instant::now() + within;
     loop {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let c = next_cmd(ws, left).await.unwrap_or_else(|| panic!("timed out waiting for {kind}"));
+        let c = next_cmd(ws, left)
+            .await
+            .unwrap_or_else(|| panic!("timed out waiting for {kind}"));
         if c["type"] == kind {
             return c;
         }
@@ -156,8 +180,17 @@ async fn seamless_handover_and_fallback() {
     d.say("Hello".into());
     let (id, _) = read_line(&mut ws).await;
     send(&mut ws, serde_json::json!({"type": "handover_ready"})).await;
-    assert!(next_cmd(&mut ws, Duration::from_millis(900)).await.is_none(), "must not swap mid-sentence");
-    send(&mut ws, serde_json::json!({"type": "speech_done", "id": id})).await;
+    assert!(
+        next_cmd(&mut ws, Duration::from_millis(900))
+            .await
+            .is_none(),
+        "must not swap mid-sentence"
+    );
+    send(
+        &mut ws,
+        serde_json::json!({"type": "speech_done", "id": id}),
+    )
+    .await;
     expect(&mut ws, "commit_handover", Duration::from_secs(2)).await;
     send(&mut ws, serde_json::json!({"type": "session_started"})).await;
 
@@ -177,16 +210,27 @@ async fn live_flow_with_fake_claude_and_overlay() {
     let port = d.settings().server_port;
 
     // Wrong key is refused.
-    assert!(tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k=nope")).await.is_err());
+    assert!(
+        tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws?k=nope"))
+            .await
+            .is_err()
+    );
 
     d.start().unwrap();
-    let cmd = next_cmd(&mut ws, Duration::from_secs(3)).await.expect("start_session");
+    let cmd = next_cmd(&mut ws, Duration::from_secs(3))
+        .await
+        .expect("start_session");
     assert_eq!(cmd["type"], "start_session");
     assert_eq!(cmd["mic"], false);
 
     // 0) Nothing is spoken while the avatar is still starting.
     d.say("Welcome everyone".into());
-    assert!(next_cmd(&mut ws, Duration::from_millis(1200)).await.is_none(), "must wait for the avatar to be live");
+    assert!(
+        next_cmd(&mut ws, Duration::from_millis(1200))
+            .await
+            .is_none(),
+        "must wait for the avatar to be live"
+    );
     send(&mut ws, serde_json::json!({"type": "session_started"})).await;
 
     // 1) Once live, the waiting line streams to the overlay, cleaned of markdown.
@@ -195,20 +239,44 @@ async fn live_flow_with_fake_claude_and_overlay() {
 
     // While the avatar is still speaking, nothing new starts.
     d.say("Second line".into());
-    assert!(next_cmd(&mut ws, Duration::from_millis(800)).await.is_none(), "must not talk over itself");
+    assert!(
+        next_cmd(&mut ws, Duration::from_millis(800))
+            .await
+            .is_none(),
+        "must not talk over itself"
+    );
 
     // Overlay reports speech finished -> the queued line goes out.
-    send(&mut ws, serde_json::json!({"type": "speech_done", "id": id})).await;
+    send(
+        &mut ws,
+        serde_json::json!({"type": "speech_done", "id": id}),
+    )
+    .await;
     let (id2, _) = read_line(&mut ws).await;
-    send(&mut ws, serde_json::json!({"type": "speech_done", "id": id2})).await;
+    send(
+        &mut ws,
+        serde_json::json!({"type": "speech_done", "id": id2}),
+    )
+    .await;
 
     // 2) "[SKIP]" replies say nothing.
     d.say("SKIPTEST".into());
-    assert!(next_cmd(&mut ws, Duration::from_millis(1500)).await.is_none(), "skip must stay silent");
+    assert!(
+        next_cmd(&mut ws, Duration::from_millis(1500))
+            .await
+            .is_none(),
+        "skip must stay silent"
+    );
 
     // 3) Session ending is restarted automatically.
-    send(&mut ws, serde_json::json!({"type": "session_ended", "reason": "test"})).await;
-    let cmd = next_cmd(&mut ws, Duration::from_secs(4)).await.expect("restart");
+    send(
+        &mut ws,
+        serde_json::json!({"type": "session_ended", "reason": "test"}),
+    )
+    .await;
+    let cmd = next_cmd(&mut ws, Duration::from_secs(4))
+        .await
+        .expect("restart");
     assert_eq!(cmd["type"], "start_session");
 
     // 4) Stop tells the overlay to end the session.
