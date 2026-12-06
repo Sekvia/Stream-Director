@@ -384,14 +384,15 @@ New decision rules are added as a new `Algorithm` in `crates/director-core/src/c
 
 ### Releases (maintainers)
 
-Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) on a
-Windows runner when a version tag is pushed:
+Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) whenever the
+app version changes on `main`:
 
 1. Bump the version in `Cargo.toml` (`[workspace.package]`) and `src-tauri/tauri.conf.json`.
-2. Commit, then create an **annotated** tag whose message is the release notes users see in the app:
-   `git tag -a v0.3.0 -m "What's new: ..."` and `git push origin main v0.3.0`.
-3. The workflow runs the tests, builds the installer, signs it, and publishes a GitHub release with the installer
-   and `latest.json` (the manifest the app's updater reads).
+2. Add a `## <version>` section at the top of [`CHANGELOG.md`](CHANGELOG.md). It's the "what's new" text users see
+   in the app's update banner and on the release page.
+3. Push to `main`. A quick check sees that the version has no release yet; a Windows runner then runs the tests,
+   builds and signs the installer, and publishes release `v<version>` (creating the tag) with the installer and
+   `latest.json` (the manifest the app's updater reads). Pushes that don't change the version publish nothing.
 
 Signing: updates are signed with a private key whose public half is in `src-tauri/tauri.conf.json`
 (`plugins.updater.pubkey`). The private key and its password are repository secrets

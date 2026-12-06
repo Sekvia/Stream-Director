@@ -1,0 +1,12 @@
+# Changelog
+
+The newest version is at the top. The section for a version is shown in the app's update banner and on the
+GitHub release, so write it for users.
+
+## 0.3.0
+
+- Automatic updates: Stream Director checks for new versions and installs them with one click (only while the director is stopped). Updates are signed and verified.
+- Settings › Updates shows your version and lets you check manually.
+- Seamless avatar session handover before Anam's time limits (Auto / Seamless / Quick restart / Off).
+- The host waits for the avatar to be live before speaking, and never comments on its own avatar.
+- Livelier, less repetitive lines.
