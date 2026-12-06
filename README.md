@@ -385,4 +385,4 @@ New decision rules are added as a new `Algorithm` in `crates/director-core/src/c
 
 ## License
 
-[MIT](LICENSE). The bundled Anam JavaScript SDK (`overlay/vendor/anam.js`) is © Anam, also MIT.
+[MIT](LICENSE). The bundled Anam JavaScript SDK (`overlay/vendor/anam.js`) is by Anam AI, MIT licensed; see [overlay/vendor/README.md](overlay/vendor/README.md).
