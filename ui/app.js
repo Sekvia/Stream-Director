@@ -200,8 +200,8 @@ $$(".chatToggles [data-platform] input").forEach((box) => box.addEventListener("
   await saveSettings(`${platform[0].toUpperCase() + platform.slice(1)} chat ${box.checked ? "on" : "off"}`);
 }));
 // "Picky about speaking": stored as a word, shown as a 3-step slider.
-const PICKINESS = ["talkative", "normal", "selective"];
-const PICKINESS_LABEL = { talkative: "Talkative", normal: "Normal", selective: "Selective" };
+const PICKINESS = ["talkative", "normal", "reserved", "selective"];
+const PICKINESS_LABEL = { talkative: "Talkative", normal: "Normal", reserved: "Reserved", selective: "Selective" };
 function fillPresetForm() {
   const p = S.presets.find((x) => x.id === editingPreset);
   if (!p) return;
@@ -274,6 +274,8 @@ function explainPreset() {
     + "silent instead. " + {
       talkative: "Talkative: it always says something, even a small remark or a quick reaction.",
       normal: "Normal: it stays quiet only when there's really nothing new. The log shows when it does.",
+      reserved: "Reserved: it speaks when something new or noteworthy happens or chat has something worth answering, "
+        + "and lets small or repetitive things pass.",
       selective: "Selective: it speaks only when it has something genuinely interesting, funny or useful, and is happy to "
         + "stay quiet otherwise.",
     }[picky] + " \"Say something after\" still makes it fill long silences.";

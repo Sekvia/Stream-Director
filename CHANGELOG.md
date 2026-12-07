@@ -3,6 +3,10 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.4.3
+
+- *Picky about speaking* has a new step between Normal and Selective: **Reserved**. The host speaks when something new or noteworthy happens or chat has something worth answering, and lets small or repetitive things pass. Presets set to Selective stay Selective.
+
 ## 0.4.2
 
 - New preset setting, *Picky about speaking*: Talkative (always says something), Normal (stays quiet only when there's nothing new; the default, same as before) or Selective (speaks only when it's genuinely interesting). Each preset has its own. *Say something after* still makes the host fill long silences.

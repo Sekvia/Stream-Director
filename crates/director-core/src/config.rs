@@ -42,6 +42,8 @@ pub enum Pickiness {
     /// Stays silent only when there's really nothing new.
     #[default]
     Normal,
+    /// Speaks when something new or noteworthy happens; lets small or repetitive things pass.
+    Reserved,
     /// Speaks only when it has something genuinely interesting; silence is fine.
     Selective,
 }

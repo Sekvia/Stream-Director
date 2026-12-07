@@ -55,6 +55,7 @@ pub fn silence_rule(p: Pickiness) -> String {
     match p {
         Pickiness::Talkative => "Always say something when it's your turn: even a small observation, a reaction or a quick joke is better than silence.".into(),
         Pickiness::Normal => format!("If there is genuinely nothing worth saying (nothing new on screen and nothing to answer), reply with exactly {SKIP_TOKEN}. Use it rarely: a short, fresh remark is usually better than silence."),
+        Pickiness::Reserved => format!("Speak when something new or noteworthy happens, or chat has something worth answering. Let small or repetitive things pass: then reply with exactly {SKIP_TOKEN}. Don't fill gaps with small talk."),
         Pickiness::Selective => format!("Only speak when you have something genuinely interesting, funny or useful to add. If you don't, reply with exactly {SKIP_TOKEN}: silence is fine, don't fill it with small talk."),
     }
 }
@@ -359,8 +360,16 @@ mod tests {
             "talkative must not offer silence"
         );
         assert!(talkative.contains("Always say something"));
+        p.pickiness = Pickiness::Reserved;
+        let reserved = system_prompt(&s, &p);
+        assert!(
+            reserved.contains(SKIP_TOKEN)
+                && reserved.contains("Let small or repetitive things pass")
+        );
+        assert_ne!(reserved, normal);
         p.pickiness = Pickiness::Selective;
         let selective = system_prompt(&s, &p);
+        assert_ne!(selective, reserved);
         assert!(selective.contains(SKIP_TOKEN) && selective.contains("silence is fine"));
         // Old settings files without the field load as Normal.
         let old: Preset =

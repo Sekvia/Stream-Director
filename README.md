@@ -287,7 +287,7 @@ with a target of 40% and busy = 20, a chat of 20 messages/min gets 40%; 30+ mess
 the target); 5 messages/min or less gets 10% (at least ¼ of the target). A quiet chat gets an occasional answer; a
 lively chat pulls the host in more.
 
-**Picky about speaking** (slider: Talkative · Normal · Selective, default Normal)
+**Picky about speaking** (slider: Talkative · Normal · Reserved · Selective, default Normal)
 The settings above decide how often the host gets a *turn* to speak. This one decides how readily it stays silent when
 it gets one. Claude can always decide there's nothing worth saying; the log then says so.
 
@@ -295,6 +295,7 @@ it gets one. Claude can always decide there's nothing worth saying; the log then
 |---|---|
 | **Talkative** | Always says something, even a small remark or a quick reaction. |
 | **Normal** | Stays quiet only when there's really nothing new. |
+| **Reserved** | Speaks when something new or noteworthy happens or chat has something worth answering; lets small or repetitive things pass. |
 | **Selective** | Speaks only when it has something genuinely interesting, funny or useful; silence is fine. |
 
 It steers Claude's judgment, so it's a tendency rather than an exact number. *Say something after* always wins: when

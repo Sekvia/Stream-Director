@@ -109,6 +109,8 @@ with sync_playwright() as p:
     check(pg.inner_text("#v_pickiness") == "Normal" and "stays quiet only when" in pg.inner_text("#h_pickiness"),
           f"picky about speaking starts at Normal ({pg.inner_text('#v_pickiness')})")
     pg.fill("#p_pickiness", "2"); pg.wait_for_timeout(50)
+    check(pg.inner_text("#v_pickiness") == "Reserved" and "lets small or repetitive things pass" in pg.inner_text("#h_pickiness"), "Reserved explained")
+    pg.fill("#p_pickiness", "3"); pg.wait_for_timeout(50)
     check(pg.inner_text("#v_pickiness") == "Selective" and "happy to stay quiet" in pg.inner_text("#h_pickiness"), "Selective explained")
     pg.fill("#p_pickiness", "0"); pg.wait_for_timeout(50)
     check(pg.inner_text("#v_pickiness") == "Talkative" and "always says something" in pg.inner_text("#h_pickiness")
