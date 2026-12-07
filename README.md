@@ -240,8 +240,9 @@ tab is in use; saving a different one stores it for later. Switching presets on 
 
 ### The timing settings
 
-These six settings control **when** the host talks; the style prompt controls **what** it says. The Presets tab
-explains *Change needed*, *Chat share* and *Busy chat* right under each one, for the algorithm you picked.
+These settings control **when** the host talks; the style prompt controls **what** it says. The Presets tab
+explains *Change needed*, *Chat share*, *Busy chat* and *Picky about speaking* right under each one, for the
+algorithm you picked.
 
 **Look every (seconds)**
 How often the app takes a screenshot (of the OBS output, or of each feed). Taking a screenshot doesn't make the host
@@ -285,6 +286,19 @@ Only used by **Adaptive** and **Feed rotation**. The chat speed you consider "bu
 with a target of 40% and busy = 20, a chat of 20 messages/min gets 40%; 30+ messages/min gets up to 60% (at most 1.5×
 the target); 5 messages/min or less gets 10% (at least ¼ of the target). A quiet chat gets an occasional answer; a
 lively chat pulls the host in more.
+
+**Picky about speaking** (slider: Talkative · Normal · Selective, default Normal)
+The settings above decide how often the host gets a *turn* to speak. This one decides how readily it stays silent when
+it gets one. Claude can always decide there's nothing worth saying; the log then says so.
+
+| Level | What the host does with a turn |
+|---|---|
+| **Talkative** | Always says something, even a small remark or a quick reaction. |
+| **Normal** | Stays quiet only when there's really nothing new. |
+| **Selective** | Speaks only when it has something genuinely interesting, funny or useful; silence is fine. |
+
+It steers Claude's judgment, so it's a tendency rather than an exact number. *Say something after* always wins: when
+that time is up, the host says something whatever this is set to.
 
 **All together**, for example with Look every 5, Min silence 8, Say something after 10, Change 0.1: every 5 seconds the
 host looks at the screen; once it has been silent for 8 seconds, it speaks if the picture changed by 0.1 or more since

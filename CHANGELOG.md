@@ -3,6 +3,10 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.4.2
+
+- New preset setting, *Picky about speaking*: Talkative (always says something), Normal (stays quiet only when there's nothing new; the default, same as before) or Selective (speaks only when it's genuinely interesting). Each preset has its own. *Say something after* still makes the host fill long silences.
+
 ## 0.4.1
 
 - Fixed: the host could go quiet for a long time. When it looked at the screen and had nothing to say, it didn't count that picture as seen, so it kept re-checking the same picture every few seconds and saying nothing (the "Speaking…" chip kept flashing). Now it waits for something new on screen.

@@ -199,9 +199,14 @@ $$(".chatToggles [data-platform] input").forEach((box) => box.addEventListener("
   S[CHAT_FIELDS[platform][1]] = box.checked;
   await saveSettings(`${platform[0].toUpperCase() + platform.slice(1)} chat ${box.checked ? "on" : "off"}`);
 }));
+// "Picky about speaking": stored as a word, shown as a 3-step slider.
+const PICKINESS = ["talkative", "normal", "selective"];
+const PICKINESS_LABEL = { talkative: "Talkative", normal: "Normal", selective: "Selective" };
 function fillPresetForm() {
   const p = S.presets.find((x) => x.id === editingPreset);
   if (!p) return;
+  const pi = PICKINESS.indexOf(p.pickiness);
+  $("#p_pickiness").value = pi < 0 ? 1 : pi;
   // A hand-edited value above the slider's normal range still shows (and saves) as it is.
   $("#p_change_threshold").max = Math.max(0.5, p.change_threshold || 0);
   for (const f of PRESET_FIELDS) $("#p_" + f).value = p[f];
@@ -215,6 +220,7 @@ function readPresetForm(p) {
     p[f] = el.type === "number" || el.type === "range" ? parseFloat(el.value || "0") : el.value;
   }
   p.max_words = Math.round(p.max_words);
+  p.pickiness = PICKINESS[+$("#p_pickiness").value] || "normal";
 }
 
 // Plain-language help under the sliders; follows the chosen algorithm and the slider positions.
@@ -240,8 +246,8 @@ function explainPreset() {
   $("#v_change_threshold").textContent = `${change.toFixed(2)} · ${changeLevel(change)}`;
   $("#v_chat_weight").textContent = `${pct}% chat · ${100 - pct}% screen`;
 
-  const what = "Every time it looks, the host compares the picture with how it looked the last time it talked "
-    + "about it (0 = identical, 1 = completely different). ";
+  const what = "Every time it looks, the host compares the picture with how it was the last time it considered "
+    + "it (spoke about it, or chose to stay quiet). 0 = identical, 1 = completely different. ";
   $("#h_change_threshold").textContent = algo === "feed_rotation"
     ? what + "Not used by Feed rotation: it always talks about the feed that changed most or hasn't been "
       + "mentioned for longest."
@@ -262,13 +268,23 @@ function explainPreset() {
       + (algo === "feed_rotation" ? " Chat turns are bridges: a chat message tied to what's on a feed." : "");
   }
 
+  const picky = PICKINESS[+$("#p_pickiness").value] || "normal";
+  $("#v_pickiness").textContent = PICKINESS_LABEL[picky];
+  $("#h_pickiness").textContent = "When the host gets a turn to speak (a change on screen, chat, or the timer), how readily it stays "
+    + "silent instead. " + {
+      talkative: "Talkative: it always says something, even a small remark or a quick reaction.",
+      normal: "Normal: it stays quiet only when there's really nothing new. The log shows when it does.",
+      selective: "Selective: it speaks only when it has something genuinely interesting, funny or useful, and is happy to "
+        + "stay quiet otherwise.",
+    }[picky] + " \"Say something after\" still makes it fill long silences.";
+
   $("#h_chat_busy_rate").textContent = adaptive
     ? `At ${busy} messages a minute the host aims for exactly ${pct}% chat. Busier chat raises that (up to `
       + `${Math.min(95, Math.round(pct * 1.5))}% at ${busy * 1.5}+/min), quieter chat lowers it (down to `
       + `${Math.round(pct * 0.25)}%).`
     : "Only used by Adaptive and Feed rotation, which give chat more turns when it gets busy.";
 }
-["#p_algorithm", "#p_change_threshold", "#p_chat_weight", "#p_chat_busy_rate"].forEach((id) =>
+["#p_algorithm", "#p_change_threshold", "#p_chat_weight", "#p_chat_busy_rate", "#p_pickiness"].forEach((id) =>
   $(id).addEventListener("input", explainPreset));
 $("#presetSelect").addEventListener("change", (e) => { editingPreset = e.target.value; fillPresetForm(); });
 $("#savePresetBtn").addEventListener("click", async () => {

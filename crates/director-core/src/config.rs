@@ -32,6 +32,20 @@ pub enum LookTarget {
     Feeds,
 }
 
+/// How readily the host stays silent when it gets a chance to speak (Claude can answer "[SKIP]").
+/// The timing settings decide how often it gets a chance; this decides how often it takes it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Pickiness {
+    /// Always says something, even a small remark.
+    Talkative,
+    /// Stays silent only when there's really nothing new.
+    #[default]
+    Normal,
+    /// Speaks only when it has something genuinely interesting; silence is fine.
+    Selective,
+}
+
 /// A stream style: personality add-on plus timing and decision rules.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -56,6 +70,8 @@ pub struct Preset {
     pub chat_busy_rate: f32,
     /// Upper bound on the length of one line, in words.
     pub max_words: u32,
+    /// How readily the host stays silent when it could speak.
+    pub pickiness: Pickiness,
 }
 
 impl Default for Preset {
@@ -73,6 +89,7 @@ impl Default for Preset {
             chat_weight: 0.4,
             chat_busy_rate: 20.0,
             max_words: 35,
+            pickiness: Pickiness::Normal,
         }
     }
 }
@@ -309,6 +326,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             chat_weight: 0.8,
             chat_busy_rate: 15.0,
             max_words: 35,
+            pickiness: Pickiness::Normal,
         },
         Preset {
             id: "browsing".into(),
@@ -323,6 +341,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             chat_weight: 0.4,
             chat_busy_rate: 20.0,
             max_words: 35,
+            pickiness: Pickiness::Normal,
         },
         Preset {
             id: "production".into(),
@@ -337,6 +356,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             chat_weight: 0.5,
             chat_busy_rate: 15.0,
             max_words: 40,
+            pickiness: Pickiness::Normal,
         },
         Preset {
             id: "gaming".into(),
@@ -351,6 +371,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             chat_weight: 0.3,
             chat_busy_rate: 25.0,
             max_words: 20,
+            pickiness: Pickiness::Normal,
         },
         Preset {
             id: "protest".into(),
@@ -368,6 +389,7 @@ Separate what you can see from what you think. Never invent numbers, names or ev
             chat_weight: 0.35,
             chat_busy_rate: 30.0,
             max_words: 45,
+            pickiness: Pickiness::Normal,
         },
     ]
 }

@@ -106,6 +106,13 @@ with sync_playwright() as p:
     check(pg.input_value("#p_change_threshold") == "0.15", f"change slider shows the preset value ({pg.input_value('#p_change_threshold')})")
     check("40% chat" in pg.inner_text("#v_chat_weight"), f"chat share shown as percent ({pg.inner_text('#v_chat_weight')})")
     check("busy chat pushes it up" in pg.inner_text("#h_chat_weight"), "Adaptive explains the moving chat share")
+    check(pg.inner_text("#v_pickiness") == "Normal" and "stays quiet only when" in pg.inner_text("#h_pickiness"),
+          f"picky about speaking starts at Normal ({pg.inner_text('#v_pickiness')})")
+    pg.fill("#p_pickiness", "2"); pg.wait_for_timeout(50)
+    check(pg.inner_text("#v_pickiness") == "Selective" and "happy to stay quiet" in pg.inner_text("#h_pickiness"), "Selective explained")
+    pg.fill("#p_pickiness", "0"); pg.wait_for_timeout(50)
+    check(pg.inner_text("#v_pickiness") == "Talkative" and "always says something" in pg.inner_text("#h_pickiness")
+          and "Say something after" in pg.inner_text("#h_pickiness"), "Talkative explained")
     pg.fill("#p_change_threshold", "0.3"); pg.fill("#p_chat_weight", "0.6"); pg.wait_for_timeout(50)
     check("relaxed" in pg.inner_text("#v_change_threshold"), f"change label follows the slider ({pg.inner_text('#v_change_threshold')})")
     check("60% chat" in pg.inner_text("#v_chat_weight"), "chat label follows the slider")
@@ -114,6 +121,7 @@ with sync_playwright() as p:
     check("for later" in pg.inner_text("#toast"), f"saving a preset that isn't running says so ({pg.inner_text('#toast')!r})")
     saves = [c for c in pg.evaluate("window.__calls") if c[0] == "save_settings"]
     saved = next(x for x in saves[-1][1]["settings"]["presets"] if x["id"] == "browsing")
+    check(saved["pickiness"] == "talkative", f"picky about speaking saved as a word ({saved['pickiness']!r})")
     check(saved["change_threshold"] == 0.3 and saved["chat_weight"] == 0.6,
           f"slider values saved as numbers ({saved['change_threshold']!r}, {saved['chat_weight']!r})")
     pg.select_option("#p_algorithm", "screen_first"); pg.wait_for_timeout(50)

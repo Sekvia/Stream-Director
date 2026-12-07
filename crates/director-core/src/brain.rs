@@ -1,7 +1,7 @@
 //! Talking to Claude: builds the prompts and streams the reply word by word.
 
 use crate::algorithm::Action;
-use crate::config::{Preset, Settings};
+use crate::config::{Pickiness, Preset, Settings};
 use crate::events::ChatMessage;
 use crate::memory::SaidLine;
 use anyhow::{anyhow, Context};
@@ -50,6 +50,15 @@ pub fn language_name(code: &str) -> &str {
     }
 }
 
+/// When the host may stay silent ("Picky about speaking" in the preset).
+pub fn silence_rule(p: Pickiness) -> String {
+    match p {
+        Pickiness::Talkative => "Always say something when it's your turn: even a small observation, a reaction or a quick joke is better than silence.".into(),
+        Pickiness::Normal => format!("If there is genuinely nothing worth saying (nothing new on screen and nothing to answer), reply with exactly {SKIP_TOKEN}. Use it rarely: a short, fresh remark is usually better than silence."),
+        Pickiness::Selective => format!("Only speak when you have something genuinely interesting, funny or useful to add. If you don't, reply with exactly {SKIP_TOKEN}: silence is fine, don't fill it with small talk."),
+    }
+}
+
 pub fn system_prompt(s: &Settings, p: &Preset) -> String {
     let cues = if s.emotion_cues {
         "You may put one emotion cue tag directly before the words it affects, chosen only from: [happy] [warm] [playful] [curious] [supportive] [concerned] [sad] [surprised] [angry] [neutral] [laughter]. Use them sparingly."
@@ -73,14 +82,14 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
 - Don't repeat what you said recently; move the conversation forward.\n\
 - Address chatters by their name when you answer them. Ignore spam and anything hateful; never repeat slurs.\n\
 - Only state what you can see or know; never invent names, numbers or events, and attribute claims from chat (\"chat says...\"). Don't announce that you can't confirm things; just leave out what you don't know.\n\
-- If there is genuinely nothing worth saying (nothing new on screen and nothing to answer), reply with exactly {skip}. Use it rarely: a short, fresh remark is usually better than silence.{self_view}",
+- {silence}{self_view}",
         host = s.host_prompt.trim(),
         style = p.style_prompt.trim(),
         lang = language_name(&s.language),
         words = p.max_words,
         aim = (p.max_words * 2 / 3).max(8),
         cues = cues,
-        skip = SKIP_TOKEN,
+        silence = silence_rule(p.pickiness),
         self_view = self_view,
     )
 }
@@ -332,6 +341,34 @@ mod tests {
     use super::*;
     use crate::config::builtin_presets;
     use crate::events::{LineSource, Platform};
+
+    #[test]
+    fn picky_about_speaking_changes_when_the_host_may_stay_silent() {
+        let s = Settings::default();
+        let mut p = builtin_presets()
+            .into_iter()
+            .find(|p| p.id == "production")
+            .unwrap();
+        assert_eq!(p.pickiness, Pickiness::Normal); // built-in presets start at Normal
+        let normal = system_prompt(&s, &p);
+        assert!(normal.contains(SKIP_TOKEN) && normal.contains("Use it rarely"));
+        p.pickiness = Pickiness::Talkative;
+        let talkative = system_prompt(&s, &p);
+        assert!(
+            !talkative.contains(SKIP_TOKEN),
+            "talkative must not offer silence"
+        );
+        assert!(talkative.contains("Always say something"));
+        p.pickiness = Pickiness::Selective;
+        let selective = system_prompt(&s, &p);
+        assert!(selective.contains(SKIP_TOKEN) && selective.contains("silence is fine"));
+        // Old settings files without the field load as Normal.
+        let old: Preset =
+            serde_json::from_str(r#"{"id":"x","name":"Old","max_words":30}"#).unwrap();
+        assert_eq!(old.pickiness, Pickiness::Normal);
+        let saved = serde_json::to_value(&p).unwrap();
+        assert_eq!(saved["pickiness"], "selective");
+    }
 
     #[test]
     fn prompts_contain_the_essentials() {
