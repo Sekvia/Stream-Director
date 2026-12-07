@@ -3,6 +3,14 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.4.1
+
+- Fixed: the host could go quiet for a long time. When it looked at the screen and had nothing to say, it didn't count that picture as seen, so it kept re-checking the same picture every few seconds and saying nothing (the "Speaking…" chip kept flashing). Now it waits for something new on screen.
+- Fixed: *Say something after* now counts from the last thing the host actually said, so the host really does fill long silences.
+- The host is told to stay silent only rarely; a short remark is usually better.
+- The status chip now says **Thinking…** while the host waits for its words and **Speaking…** while it talks.
+- The log tells you when the host looked at something and decided there was nothing worth saying.
+
 ## 0.4.0
 
 - Co-host mic, much easier: pick your microphone in Settings › Co-host microphone (press Test to check it). OBS no longer needs to be started with `--enable-media-stream`; you can remove it from your OBS shortcut.

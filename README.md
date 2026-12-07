@@ -174,11 +174,14 @@ The **Live** tab:
 - **Test mode**: lines only, no avatar.
 - **Co-host mic**: the host hears you and answers when you talk to it (see below).
 - **Say it**: type something and the host says it in its own words right away (it skips the queue).
-- **Feed meters**: how much each picture has changed since the host last talked about it (see *Change needed to react*).
+- **Feed meters**: how much each picture has changed since the host last looked at it (see *Change needed to react*).
 - **Host / Chat / Log**: everything the host said (with why: screen, chat, bridge, filler, manual), incoming chat, and status messages.
+  When the host looks at something and decides there's nothing worth saying, the log says so (e.g. *The host looked
+  at the screen and had nothing new to say*).
 
 The status chips at the top show whether the director runs, the overlay is connected to OBS, the avatar is live (with
-a countdown to the session limit), OBS is connected, and whether the host is speaking.
+a countdown to the session limit), OBS is connected, and what the host is doing: **Thinking…** (waiting for Claude's
+words) or **Speaking…**.
 
 Closing the window hides it to the **tray** (next to the clock); the app keeps running. Quit from the tray icon.
 
@@ -248,10 +251,11 @@ is sent to Claude until the host decides to speak. Lower = notices changes faste
 **Min silence between lines (s)**
 After the host finishes speaking, it waits at least this long before starting a new line. Two things skip the wait:
 the *Say it* box and you talking to it with *Co-host mic*. If Claude decides there's nothing worth saying, the host
-tries again after half this time.
+tries again after half this time (that picture now counts as seen, so it waits for something new; after a few
+empty tries in a row it pauses a little longer).
 
 **Say something after (s), 0 = never**
-If nothing has triggered a line for this long since the last one ended (no big change on screen, no chat to answer),
+If the host hasn't said anything for this long since its last line ended (no big change on screen, no chat to answer),
 the host says something anyway: a "filler" (a detail on screen, a thought, a joke). 0 = it stays silent until
 something happens. Example: with *Min silence* 8 and *Say something after* 10, the host talks almost non-stop with
 8–10 seconds between lines. For a calmer co-host, use 30–60.
@@ -267,8 +271,8 @@ The app compares a tiny greyscale copy of each screenshot:
 | 0.1–0.3 | A video playing, scrolling a page |
 | 0.5–1.0 | A new page, a scene switch, a completely different picture |
 
-It is measured against the moment the host last commented, not the previous screenshot, so slow changes add up until
-they cross the line. Watch the feed meters on the Live tab for a minute to see what your content usually scores.
+It is measured against the moment the host last looked at it (spoke about it, or decided there was nothing to say), not
+the previous screenshot, so slow changes add up until they cross the line. Watch the feed meters on the Live tab for a minute to see what your content usually scores.
 
 **Chat share target** (slider, shown as a percentage: *40% chat · 60% screen*)
 When there are unanswered chat messages, roughly what share of the host's lines go to chat. 40% = about 4 of every 10
@@ -421,7 +425,8 @@ The Avatar chip on the Live tab shows the time left in the current session.
 | The host doesn't hear me | Settings › Co-host microphone › **Test** with the right mic. *Co-host mic* must be ticked and Test mode off; the Live tab's mic meter should move when you talk. |
 | The host answers itself | You're on speakers: turn on **Pause the mic while the host is talking** (or use headphones). |
 | Host comments on its own avatar | Make sure you're on version 0.2.0 or newer. |
-| Host talks too much / too little | Raise / lower *Min silence* and *Say something after*; raise *Change needed to react*. |
+| Host talks too much / too little | Raise / lower *Min silence* and *Say something after*; raise / lower *Change needed to react*. |
+| "Thinking…" but the host stays silent | Look at the log: *nothing new to say* means Claude looked and chose silence. Lower *Say something after* so it fills gaps, or lower *Change needed to react* so smaller changes count. |
 | Lines too long | Lower *Max words per line*. |
 | Kick chat doesn't connect | See *Chat* (chatroom ID or chat key). |
 | "Can't capture" a feed | The window is minimized, closed, or its title no longer contains the text you set. |

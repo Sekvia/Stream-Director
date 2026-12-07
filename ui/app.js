@@ -58,7 +58,9 @@ function renderStatus() {
     chips.push(`<span class="chip ${status.avatar_live ? "good" : ""}"${title}>Avatar ${status.avatar_live ? "live" : "off"}${left}</span>`);
   }
   chips.push(`<span class="chip ${status.obs_connected ? "good" : ""}">OBS ${status.obs_connected ? "✓" : "–"}</span>`);
-  if (status.speaking) chips.push(`<span class="chip on">Speaking…</span>`);
+  // "Thinking…" while waiting for Claude's first words, "Speaking…" once the line is under way.
+  if (status.thinking) chips.push(`<span class="chip">Thinking…</span>`);
+  else if (status.speaking) chips.push(`<span class="chip on">Speaking…</span>`);
   $("#chips").innerHTML = chips.join("");
   $("#startBtn").textContent = status.running ? "Stop" : "Start";
   $("#startBtn").classList.toggle("primary", !status.running);

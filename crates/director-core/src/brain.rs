@@ -73,7 +73,7 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
 - Don't repeat what you said recently; move the conversation forward.\n\
 - Address chatters by their name when you answer them. Ignore spam and anything hateful; never repeat slurs.\n\
 - Only state what you can see or know; never invent names, numbers or events, and attribute claims from chat (\"chat says...\"). Don't announce that you can't confirm things; just leave out what you don't know.\n\
-- If there is genuinely nothing worth saying, reply with exactly {skip}{self_view}",
+- If there is genuinely nothing worth saying (nothing new on screen and nothing to answer), reply with exactly {skip}. Use it rarely: a short, fresh remark is usually better than silence.{self_view}",
         host = s.host_prompt.trim(),
         style = p.style_prompt.trim(),
         lang = language_name(&s.language),
@@ -176,7 +176,8 @@ pub fn user_prompt(c: &PromptContext) -> String {
         )),
         Action::Filler { .. } => out.push_str(
             "Keep the stream alive with something fresh: a remark on a detail of the screen you haven't mentioned, a related story or opinion, or a joke. \
-Don't mention that it's quiet, and don't ask chat for anything unless you haven't asked in your last few lines.",
+Don't mention that it's quiet, and don't ask chat for anything unless you haven't asked in your last few lines. \
+The streamer asked you to say something now, so don't answer [SKIP].",
         ),
     }
     out

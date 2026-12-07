@@ -152,6 +152,7 @@ impl Director {
             inner.update_status(|st| {
                 st.running = false;
                 st.speaking = false;
+                st.thinking = false;
             });
         });
         *self.inner.run_task.lock().unwrap() = Some(task);
@@ -169,6 +170,7 @@ impl Director {
         self.refresh_status(|st| {
             st.running = false;
             st.speaking = false;
+            st.thinking = false;
             st.avatar_live = false;
         });
         self.log(LogLevel::Info, "Director stopped");
@@ -403,6 +405,30 @@ struct Speaking {
     overlay_done: bool,
     /// Feed the line was about, with the thumbnail it was based on.
     focus: Option<(usize, Vec<u8>)>,
+    /// The first words have arrived ("Thinking…" until then, "Speaking…" after).
+    text_started: Arc<AtomicBool>,
+}
+
+/// The host looked at a feed (it spoke about it, or decided there was nothing to say): from now on
+/// changes on that feed are measured against this picture.
+fn mark_seen(feeds: &mut [FeedTrack], focus: Option<(usize, Vec<u8>)>, t: f64) {
+    if let Some((i, thumb)) = focus {
+        if let Some(track) = feeds.get_mut(i) {
+            track.comment_thumb = Some(thumb);
+            track.last_comment_at = t;
+        }
+    }
+}
+
+/// Shown in the log when Claude decides there's nothing worth saying.
+fn skip_note(source: LineSource) -> &'static str {
+    match source {
+        LineSource::Screen => "The host looked at the screen and had nothing new to say",
+        LineSource::Chat => "The host read chat and found nothing to answer",
+        LineSource::Bridge => "The host had nothing to add about the feeds and chat",
+        LineSource::Filler => "The host had nothing to fill the silence with",
+        LineSource::Host | LineSource::Manual => "The host chose not to reply",
+    }
 }
 
 /// The co-host mic while it records. Dropping it stops the recording.
@@ -564,6 +590,9 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
     let mut quiet = false;
     let mut speaking: Option<Speaking> = None;
     let mut last_line_end = -1000.0_f64;
+    // When the host last actually said something ("Say something after" counts from here).
+    let mut last_spoken = -1000.0_f64;
+    let mut skips_in_row = 0u32;
     let mut pause_until = 0.0_f64;
     let mut errors_in_row = 0u32;
     let mut chat_id = 0u64;
@@ -725,19 +754,23 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                         speaking = None;
                     } else if done.skipped || done.text.trim().is_empty() {
                         errors_in_row = 0;
+                        skips_in_row += 1;
+                        // It looked and had nothing to say. Count this picture as seen, so the same
+                        // change doesn't make it ask again and again.
+                        mark_seen(&mut feeds, sp.focus.take(), t);
+                        inner.log(LogLevel::Info, skip_note(sp.source).into());
                         speaking = None;
-                        // Nothing to say: try again a bit sooner than a full gap.
+                        // Try again a bit sooner than a full gap; back off if it keeps having nothing.
                         last_line_end = t - preset.min_gap_secs as f64 * 0.5;
+                        if skips_in_row >= 3 {
+                            pause_until = pause_until.max(t + (preset.min_gap_secs as f64).max(10.0));
+                        }
                     } else {
                         errors_in_row = 0;
+                        skips_in_row = 0;
                         let words = done.text.split_whitespace().count() as f64;
                         sp.est_end = t + words / WORDS_PER_SEC * 0.85;
-                        if let Some((i, thumb)) = sp.focus.take() {
-                            if let Some(track) = feeds.get_mut(i) {
-                                track.comment_thumb = Some(thumb);
-                                track.last_comment_at = t;
-                            }
-                        }
+                        mark_seen(&mut feeds, sp.focus.take(), t);
                         memory.add_line(t, sp.source, done.text);
                     }
                 }
@@ -824,6 +857,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     if finished {
                         speaking = None;
                         last_line_end = t;
+                        last_spoken = t;
                     }
                 }
                 // For the mic pause option: talking, plus a moment after (the last words still play).
@@ -833,6 +867,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     last_status = t;
                     let rate = memory.chat_rate_per_min(t);
                     let is_speaking = speaking.is_some();
+                    let thinking = speaking.as_ref().is_some_and(|sp| sp.generating && !sp.text_started.load(Ordering::Relaxed));
                     let left = if settings.dry_run { None } else { clock.secs_left(t, &settings).map(|s| s as u32) };
                     let handover = if settings.dry_run {
                         String::new()
@@ -844,6 +879,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     inner.update_status(|st| {
                         st.chat_rate_per_min = rate;
                         st.speaking = is_speaking;
+                        st.thinking = thinking;
                         st.quiet = quiet;
                         st.session_secs_left = left;
                         st.handover = handover;
@@ -865,7 +901,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     continue;
                 }
 
-                let input = decision_input(t, last_line_end, &memory, &feeds, &manual, &host, preset.look_at);
+                let input = decision_input(t, last_line_end, last_spoken, &memory, &feeds, &manual, &host, preset.look_at);
                 let Some(action) = algorithm::decide(&input, &preset) else { continue };
 
                 let manual_text = if action == Action::Manual { manual.pop_front() } else { None };
@@ -877,6 +913,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
 
                 let plan = plan_line(t, action, &settings, &preset, &mut memory, &feeds, manual_text.as_deref(), host_text.as_deref());
                 let id = uuid::Uuid::new_v4().to_string();
+                let text_started = Arc::new(AtomicBool::new(false));
                 speaking = Some(Speaking {
                     id: id.clone(),
                     source: plan.source,
@@ -884,8 +921,9 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     est_end: f64::MAX,
                     overlay_done: false,
                     focus: plan.focus,
+                    text_started: text_started.clone(),
                 });
-                spawn_line(inner.clone(), id, plan.source, plan.request, settings.emotion_cues, settings.dry_run, done_tx.clone());
+                spawn_line(inner.clone(), id, plan.source, plan.request, settings.emotion_cues, settings.dry_run, done_tx.clone(), text_started);
             }
         }
     }
@@ -899,9 +937,11 @@ fn change_since_comment(track: &FeedTrack) -> f32 {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn decision_input(
     t: f64,
     last_line_end: f64,
+    last_spoken: f64,
     memory: &Memory,
     feeds: &[FeedTrack],
     manual: &VecDeque<String>,
@@ -911,6 +951,7 @@ fn decision_input(
     let (chat_turns, screen_turns) = memory.turn_mix(8);
     DecisionInput {
         secs_since_last_line: (t - last_line_end) as f32,
+        secs_since_spoken: (t - last_spoken) as f32,
         speaking: false,
         has_manual: !manual.is_empty(),
         has_host_speech: !host.is_empty(),
@@ -1062,6 +1103,7 @@ fn plan_line(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_line(
     inner: Arc<Inner>,
     id: String,
@@ -1070,6 +1112,7 @@ fn spawn_line(
     allow_cues: bool,
     dry_run: bool,
     done_tx: mpsc::UnboundedSender<LineDone>,
+    text_started: Arc<AtomicBool>,
 ) {
     tokio::spawn(async move {
         let Some(key) = secrets::get(SecretKey::Anthropic) else {
@@ -1104,6 +1147,7 @@ fn spawn_line(
                 if clean.is_empty() {
                     return;
                 }
+                text_started.store(true, Ordering::Relaxed);
                 spoken.push_str(&clean);
                 if !dry_run {
                     let _ = inner.overlay_tx.send(OverlayCommand::SayChunk {
@@ -1460,5 +1504,42 @@ fn sync_chat(
                 chat::kick::spawn(cfg, tx.clone(), log.clone(), remember),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(thumb: Vec<u8>) -> FeedTrack {
+        FeedTrack {
+            label: "the screen".into(),
+            latest: Some(Frame {
+                thumb,
+                jpeg_base64: String::new(),
+                small_jpeg_base64: None,
+                width: 1,
+                height: 1,
+            }),
+            comment_thumb: None,
+            last_comment_at: -1000.0,
+            ok: true,
+        }
+    }
+
+    #[test]
+    fn a_picture_the_host_looked_at_no_longer_counts_as_new() {
+        // The screen changed a lot since the host last talked about it.
+        let mut feeds = vec![track(vec![200; 64])];
+        feeds[0].comment_thumb = Some(vec![0; 64]);
+        assert!(change_since_comment(&feeds[0]) > 0.9);
+        // Claude looked at it and had nothing to say (or said something): either way it's seen.
+        mark_seen(&mut feeds, Some((0, vec![200; 64])), 42.0);
+        assert_eq!(change_since_comment(&feeds[0]), 0.0);
+        assert_eq!(feeds[0].last_comment_at, 42.0);
+        // A focus on a feed that went away is ignored.
+        mark_seen(&mut feeds, Some((5, vec![1; 64])), 50.0);
+        mark_seen(&mut feeds, None, 50.0);
+        assert_eq!(feeds[0].last_comment_at, 42.0);
     }
 }

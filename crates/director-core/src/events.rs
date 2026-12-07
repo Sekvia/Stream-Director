@@ -95,6 +95,8 @@ pub struct Status {
     pub obs_connected: bool,
     pub chat_rate_per_min: f32,
     pub speaking: bool,
+    /// Waiting for Claude's first words (shown as "Thinking…").
+    pub thinking: bool,
     /// Seconds until the avatar session reaches its time limit (None = unknown / no limit).
     pub session_secs_left: Option<u32>,
     /// "seamless", "quick restart", "off" or "detecting".

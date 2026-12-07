@@ -21,8 +21,15 @@ fn sse(text_pieces: &[&str]) -> String {
     out
 }
 
+/// Requests from the "always nothing to say" test (its host prompt contains ALWAYSSKIP).
+static ALWAYS_SKIP_REQUESTS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 async fn mock_claude(body: String) -> ([(axum::http::HeaderName, &'static str); 1], String) {
-    let reply = if body.contains("SKIPTEST") {
+    if body.contains("ALWAYSSKIP") {
+        ALWAYS_SKIP_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    let reply = if body.contains("SKIPTEST") || body.contains("ALWAYSSKIP") {
         sse(&["[SK", "IP]"])
     } else {
         sse(&["Hello ", "chat, ", "**nice** to ", "see you!"])
@@ -420,6 +427,40 @@ async fn co_host_mic_reaches_the_overlay_and_pauses_while_the_host_talks() {
         "mic off"
     );
 
+    d.stop();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_with_nothing_to_say_backs_off_and_says_so() {
+    // Fillers every 2 s after 1 s of silence, but Claude always answers [SKIP].
+    let (d, mut ws, dir) = setup(|s| {
+        s.host_prompt = "ALWAYSSKIP".into();
+        for p in &mut s.presets {
+            p.min_gap_secs = 1.0;
+            p.max_gap_secs = 2.0;
+        }
+    })
+    .await;
+    let mut ui = d.subscribe();
+    d.start().unwrap();
+    expect(&mut ws, "start_session", Duration::from_secs(3)).await;
+    send(&mut ws, serde_json::json!({"type": "session_started"})).await;
+    tokio::time::sleep(Duration::from_secs(9)).await;
+    let n = ALWAYS_SKIP_REQUESTS.load(std::sync::atomic::Ordering::SeqCst);
+    // A few quick tries, then a pause: not a request every second.
+    assert!((2..=5).contains(&n), "{n} requests in 9 s");
+    let mut notes = 0;
+    while let Ok(ev) = ui.try_recv() {
+        if let director_core::events::UiEvent::Log { text, .. } = ev {
+            notes += text.contains("nothing to fill the silence") as usize;
+        }
+    }
+    assert_eq!(notes, n, "every skip is shown in the log");
+    // Nothing was sent to the avatar.
+    assert!(next_cmd(&mut ws, Duration::from_millis(200))
+        .await
+        .is_none());
     d.stop();
     std::fs::remove_dir_all(dir).ok();
 }

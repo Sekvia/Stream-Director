@@ -17,7 +17,10 @@ pub struct FeedState {
 
 #[derive(Clone, Debug, Default)]
 pub struct DecisionInput {
+    /// Since the host last spoke *or* last decided there was nothing to say (paces the attempts).
     pub secs_since_last_line: f32,
+    /// Since the host last actually said something ("Say something after" counts from here).
+    pub secs_since_spoken: f32,
     pub speaking: bool,
     /// The streamer typed something for the host to say.
     pub has_manual: bool,
@@ -100,7 +103,9 @@ pub fn decide(input: &DecisionInput, p: &Preset) -> Option<Action> {
 
     let best = best_feed(input);
     let significant = best.map(|(_, c)| c >= p.change_threshold).unwrap_or(false);
-    let forced = p.max_gap_secs > 0.0 && since >= p.max_gap_secs;
+    // "Say something after": measured from the last line actually spoken, so attempts where the
+    // host had nothing to say don't keep pushing it back.
+    let forced = p.max_gap_secs > 0.0 && input.secs_since_spoken >= p.max_gap_secs;
     let chat_pending = input.pending_chat > 0;
     let total_turns = input.recent_chat_turns + input.recent_screen_turns;
     let chat_share = if total_turns == 0 {
@@ -177,6 +182,7 @@ mod tests {
     fn base() -> DecisionInput {
         DecisionInput {
             secs_since_last_line: 100.0,
+            secs_since_spoken: 100.0,
             feeds: vec![feed(0.0, 0.0)],
             ..Default::default()
         }
@@ -217,7 +223,27 @@ mod tests {
         i.pending_chat = 0;
         assert_eq!(decide(&i, &p), Some(Action::Filler { feed: Some(0) }));
         i.secs_since_last_line = p.max_gap_secs - 1.0;
+        i.secs_since_spoken = p.max_gap_secs - 1.0;
         assert_eq!(decide(&i, &p), None);
+    }
+
+    #[test]
+    fn say_something_after_counts_from_the_last_spoken_line() {
+        // The host tried a few times and had nothing to say: the last attempt was just after the
+        // minimum silence, but nothing has been spoken for longer than "say something after".
+        for id in ["just_chatting", "browsing", "production", "gaming"] {
+            let p = preset(id);
+            let mut i = base();
+            i.secs_since_last_line = p.min_gap_secs + 0.5;
+            i.secs_since_spoken = p.max_gap_secs + 1.0;
+            assert!(
+                matches!(decide(&i, &p), Some(Action::Filler { .. })),
+                "{id}: must fill the silence"
+            );
+            // Not yet: spoken recently.
+            i.secs_since_spoken = p.max_gap_secs - 1.0;
+            assert_eq!(decide(&i, &p), None, "{id}");
+        }
     }
 
     #[test]

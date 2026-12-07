@@ -70,6 +70,11 @@ with sync_playwright() as p:
     }""")
     pg.wait_for_timeout(200)
     pg.screenshot(path="/tmp/ui_live.png")
+    check("Speaking…" in pg.inner_text("#chips"), "Speaking chip while a line plays")
+    pg.evaluate("""() => window.__listeners['director']({payload:{type:'status', running:true, quiet:false, preset:'x', dry_run:true,
+      overlay_connected:true, avatar_live:false, obs_connected:true, chat_rate_per_min:12, speaking:true, thinking:true}})""")
+    chips = pg.inner_text("#chips")
+    check("Thinking…" in chips and "Speaking…" not in chips, f"Thinking chip while waiting for Claude ({chips!r})")
 
     # Chat tick boxes: Twitch has no channel, so it's disabled.
     state = pg.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.chatToggles [data-platform]')]
