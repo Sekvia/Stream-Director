@@ -65,6 +65,15 @@ pub enum UiEvent {
     FeedScores {
         scores: Vec<FeedScore>,
     },
+    /// Co-host mic level for the meters (a few times a second). `device` empty = the mic is off.
+    MicLevel {
+        level: f32,
+        /// The mic was held back because the host was talking (pause option).
+        paused: bool,
+        device: String,
+        /// From the Settings test button rather than a live stream.
+        test: bool,
+    },
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]

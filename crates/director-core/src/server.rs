@@ -134,19 +134,28 @@ async fn overlay_socket(d: Director, socket: WebSocket) {
         }
     }
 
+    // Commands go as JSON text; co-host mic sound goes as binary messages (16 kHz mono PCM).
+    let mut mic = d.inner.mic_tx.subscribe();
     let send_task = tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
         loop {
-            match commands.recv().await {
-                Ok(cmd) => {
-                    let Ok(text) = serde_json::to_string(&cmd) else {
-                        continue;
-                    };
-                    if tx.send(Message::Text(text.into())).await.is_err() {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(_) => break,
+            let msg = tokio::select! {
+                cmd = commands.recv() => match cmd {
+                    Ok(cmd) => match serde_json::to_string(&cmd) {
+                        Ok(text) => Message::Text(text.into()),
+                        Err(_) => continue,
+                    },
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                },
+                pcm = mic.recv() => match pcm {
+                    Ok(pcm) => Message::Binary(pcm.as_ref().clone().into()),
+                    Err(RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                },
+            };
+            if tx.send(msg).await.is_err() {
+                break;
             }
         }
     });

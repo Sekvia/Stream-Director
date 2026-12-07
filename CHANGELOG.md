@@ -3,6 +3,13 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.4.0
+
+- Co-host mic, much easier: pick your microphone in Settings › Co-host microphone (press Test to check it). OBS no longer needs to be started with `--enable-media-stream`; you can remove it from your OBS shortcut.
+- The mic is shared: OBS, Discord and other apps keep using the same mic at the same time.
+- The Live tab shows a mic meter while the host listens.
+- New option, off by default: *Pause the mic while the host is talking*. Only for speakers instead of headphones: it stops the avatar's own voice from going back into your mic, so the host doesn't answer itself.
+
 ## 0.3.4
 
 - Presets tab: a short note under the buttons explains that changes take effect as soon as you press *Save preset*, even while the director is running. No need to stop and start.

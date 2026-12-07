@@ -64,6 +64,7 @@ function renderStatus() {
   $("#startBtn").classList.toggle("primary", !status.running);
   $("#quietBtn").classList.toggle("active", !!status.quiet);
   $("#quietBtn").textContent = status.quiet ? "Quiet (click to resume)" : "Be quiet";
+  if (!status.running) $("#micMeter").classList.add("hidden");
   $("#chatRate").textContent = status.running ? `${Math.round(status.chat_rate_per_min || 0)}/min` : "";
 }
 
@@ -85,7 +86,12 @@ $("#sayForm").addEventListener("submit", async (e) => {
 });
 $("#livePreset").addEventListener("change", async (e) => { S.active_preset = e.target.value; await saveSettings(); });
 $("#liveDry").addEventListener("change", async (e) => { S.dry_run = e.target.checked; await saveSettings(e.target.checked ? "Test mode on: no avatar, lines only show here" : "Test mode off: the avatar will speak"); });
-$("#liveMic").addEventListener("change", async (e) => { S.mic_mode = e.target.checked; await saveSettings(e.target.checked ? "Co-host mic on (OBS needs --enable-media-stream)" : "Co-host mic off"); });
+$("#liveMic").addEventListener("change", async (e) => {
+  S.mic_mode = e.target.checked;
+  const which = S.mic_device || "your default Windows mic";
+  await saveSettings(!e.target.checked ? "Co-host mic off"
+    : `Co-host mic on: the host listens to ${which}` + (S.dry_run ? " (once Test mode is off)" : ""));
+});
 
 function addLine(ev) {
   const list = $("#lines");
@@ -124,6 +130,19 @@ function addLog(level, text) {
     trimList(list, 400);
   });
 }
+// Co-host mic level: the Live tab meter while streaming, the Settings meter while testing.
+function renderMicLevel(ev) {
+  const pct = Math.round(Math.min(1, ev.level) * 100) + "%";
+  if (ev.test) {
+    $("#micTestBar").style.width = pct;
+    return;
+  }
+  const m = $("#micMeter");
+  m.classList.toggle("hidden", !ev.device || !status.running);
+  m.classList.toggle("paused", !!ev.paused);
+  $(".lbl", m).textContent = `Mic · ${ev.device}` + (ev.paused ? " · paused while the host talks" : "");
+  $(".bar i", m).style.width = pct;
+}
 function renderMeters(scores) {
   $("#feedMeters").innerHTML = scores.map((s) =>
     `<div class="meter ${s.ok ? "" : "bad"}">${esc(s.label)}${s.ok ? "" : " (not captured)"}
@@ -137,6 +156,7 @@ listen("director", ({ payload: ev }) => {
     case "chat": addChat(ev.message); break;
     case "status": status = ev; renderStatus(); break;
     case "feed_scores": renderMeters(ev.scores); break;
+    case "mic_level": renderMicLevel(ev); break;
   }
 });
 
@@ -350,6 +370,40 @@ function setPath(obj, path, val) {
   const keys = path.split("."); const last = keys.pop();
   keys.reduce((o, k) => o[k], obj)[last] = val;
 }
+// Microphones for co-host mode. The saved one stays in the list even if it's unplugged right now.
+async function renderMicList() {
+  let mics = [];
+  try { mics = (await invoke("list_mics")) || []; } catch (e) { toast(String(e), true); }
+  const def = mics.find((m) => m.is_default);
+  const opts = [`<option value="">Windows default${def ? ` (${esc(def.name)})` : ""}</option>`]
+    .concat(mics.map((m) => `<option value="${esc(m.name)}">${esc(m.name)}</option>`));
+  if (S.mic_device && !mics.some((m) => m.name === S.mic_device)) {
+    opts.push(`<option value="${esc(S.mic_device)}">${esc(S.mic_device)} (not connected)</option>`);
+  }
+  const sel = $("#micDevice");
+  const keep = sel.options.length ? sel.value : S.mic_device; // keep an unsaved choice on refresh
+  sel.innerHTML = opts.join("");
+  sel.value = keep ?? "";
+  if (sel.value !== (keep ?? "")) sel.value = "";
+}
+$("#refreshMics").addEventListener("click", async () => { await renderMicList(); toast("Microphone list updated"); });
+$("#testMic").addEventListener("click", async (e) => {
+  const btn = e.target;
+  btn.disabled = true;
+  $("#micTestLabel").textContent = "Listening for 4 seconds: say something…";
+  try {
+    const r = await invoke("test_mic", { device: $("#micDevice").value });
+    const loud = Math.round(r.peak * 100);
+    $("#micTestLabel").textContent = r.peak >= 0.35
+      ? `Heard you on "${r.device}" (loudest ${loud}%). Good to go.`
+      : `Very quiet on "${r.device}" (loudest ${loud}%). Is this the right mic, or is it muted?`;
+  } catch (err) {
+    $("#micTestLabel").textContent = String(err);
+  }
+  $("#micTestBar").style.width = "0%";
+  btn.disabled = false;
+});
+
 function fillSettingsForm() {
   $$("#settingsForm [name]").forEach((el) => {
     const v = getPath(S, el.name);
@@ -479,6 +533,7 @@ $("#checkUpdate").addEventListener("click", async (e) => {
   renderStatus();
   renderPresetSelects();
   renderFeeds();
+  await renderMicList();
   fillSettingsForm();
   refreshKeys();
 })();

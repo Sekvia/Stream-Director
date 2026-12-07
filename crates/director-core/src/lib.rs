@@ -6,6 +6,7 @@
 //! - `capture`: OBS screenshots, window capture and change detection
 //! - `chat`: Twitch and YouTube chat readers
 //! - `anam`: Anam avatar session tokens
+//! - `mic`: co-host microphone capture (shared with OBS) for the avatar's ears
 //! - `server`: local server for the OBS overlay page
 
 pub mod algorithm;
@@ -17,6 +18,7 @@ pub mod config;
 pub mod engine;
 pub mod events;
 pub mod memory;
+pub mod mic;
 pub mod secrets;
 pub mod server;
 pub mod session;

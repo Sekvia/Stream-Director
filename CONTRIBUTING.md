@@ -38,7 +38,7 @@ Run these before you open a pull request (or push to `main`):
 cargo fmt --all
 cargo test -p director-core                 # unit tests + end-to-end flow tests (fake Claude, YouTube, overlay)
 cargo clippy --workspace --examples         # should show no warnings
-python overlay/tests/handover_test.py       # if overlay/ changed: avatar session handover in a browser (fake Anam SDK)
+python overlay/tests/handover_test.py       # if overlay/ changed: avatar session handover + co-host mic in a browser (fake Anam SDK)
 python ui/tests/ui_test.py                  # if ui/ changed: the control panel with a fake app backend
 ```
 
@@ -63,6 +63,7 @@ ignore them.
 | `SD_SECRET_<NAME>` | a secret instead of Windows Credential Manager, e.g. `SD_SECRET_ANTHROPIC_API_KEY` |
 | `SD_YOUTUBE_API` | YouTube Data API base URL |
 | `SD_YOUTUBE_POLL_MS` | faster YouTube polling for tests |
+| `SD_FAKE_MIC=1` | a test tone instead of a real microphone for co-host mode (lets the mic path run on any OS) |
 
 ## Adding a decision rule
 

@@ -4,6 +4,7 @@
 use director_core::capture::window::{self, WindowInfo};
 use director_core::config::Settings;
 use director_core::events::{LogLevel, Status};
+use director_core::mic::MicInfo;
 use director_core::secrets::{self, SecretKey};
 use director_core::Director;
 use serde::Serialize;
@@ -124,6 +125,27 @@ async fn test_anam(state: State<'_, AppState>) -> CmdResult<AnamCheck> {
             format!("custom voice {}", s.anam_voice_id.trim())
         },
     })
+}
+
+#[tauri::command]
+async fn list_mics(state: State<'_, AppState>) -> CmdResult<Vec<MicInfo>> {
+    let d = state.director.clone();
+    tokio::task::spawn_blocking(move || d.list_mics())
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+#[derive(Serialize)]
+struct MicTest {
+    device: String,
+    peak: f32,
+}
+
+#[tauri::command]
+async fn test_mic(state: State<'_, AppState>, device: String) -> CmdResult<MicTest> {
+    let (device, peak) = state.director.test_mic(device).await.map_err(err)?;
+    Ok(MicTest { device, peak })
 }
 
 #[tauri::command]
@@ -408,6 +430,8 @@ fn main() {
             test_obs,
             test_anam,
             list_windows,
+            list_mics,
+            test_mic,
             log_path,
             check_update,
             install_update,

@@ -50,8 +50,10 @@
   function connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws?k=${encodeURIComponent(KEY)}`);
+    ws.binaryType = "arraybuffer";
     ws.onopen = () => { debug("connected to Stream Director"); send({ type: "hello" }); };
     ws.onmessage = (ev) => {
+      if (ev.data instanceof ArrayBuffer) { micFeed(ev.data); return; } // co-host mic sound
       let cmd;
       try { cmd = JSON.parse(ev.data); } catch { return; }
       handle(cmd).catch((e) => { debug("error: " + e); send({ type: "error", text: errText(e) }); });
@@ -79,6 +81,79 @@
     const body = await r.json().catch(() => ({}));
     if (!r.ok || !body.sessionToken) throw new Error(body.error || `session token failed (${r.status})`);
     return body.sessionToken;
+  }
+
+  // ---------------------------------------------------------------- Co-host mic
+  // The app records the microphone itself (shared with OBS) and sends it here as 16 kHz mono 16-bit
+  // PCM. We turn it into a MediaStream and give that to Anam, so this page never asks OBS's browser
+  // for a microphone (which would need OBS started with --enable-media-stream).
+  const MIC_RATE = 16000;
+  const MIC_MAX_BUFFER = MIC_RATE * 0.3; // drop older sound beyond 300 ms so the host never lags behind
+  let micPipe = null; // { ctx, dest, push(Float32Array) }
+  let micChunks = 0;
+
+  const WORKLET = `class SdMic extends AudioWorkletProcessor {
+    constructor() { super(); this.q = []; this.off = 0; this.n = 0;
+      this.port.onmessage = (e) => { this.q.push(e.data); this.n += e.data.length;
+        while (this.n - this.off > ${MIC_MAX_BUFFER} && this.q.length > 1) { this.n -= this.q[0].length; this.q.shift(); this.off = 0; } }; }
+    process(inputs, outputs) { const out = outputs[0][0]; let i = 0;
+      while (i < out.length && this.q.length) { const b = this.q[0]; const take = Math.min(out.length - i, b.length - this.off);
+        out.set(b.subarray(this.off, this.off + take), i); i += take; this.off += take;
+        if (this.off >= b.length) { this.n -= b.length; this.q.shift(); this.off = 0; } }
+      if (i < out.length) out.fill(0, i);
+      return true; } }
+    registerProcessor("sd-mic", SdMic);`;
+
+  async function micSetup() {
+    if (micPipe) return micPipe;
+    const ctx = new AudioContext({ sampleRate: MIC_RATE });
+    const dest = ctx.createMediaStreamDestination();
+    let push;
+    if (ctx.audioWorklet) {
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+      await ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      const node = new AudioWorkletNode(ctx, "sd-mic", { numberOfInputs: 0, outputChannelCount: [1] });
+      node.connect(dest);
+      push = (f) => node.port.postMessage(f, [f.buffer]);
+    } else {
+      // Older browsers: a ScriptProcessor does the same job.
+      const q = [];
+      let n = 0;
+      const node = ctx.createScriptProcessor(1024, 1, 1);
+      node.onaudioprocess = (e) => {
+        const out = e.outputBuffer.getChannelData(0);
+        let i = 0;
+        while (i < out.length && q.length) {
+          const b = q[0], take = Math.min(out.length - i, b.length);
+          out.set(b.subarray(0, take), i); i += take; n -= take;
+          if (take === b.length) q.shift(); else q[0] = b.subarray(take);
+        }
+        if (i < out.length) out.fill(0, i);
+      };
+      node.connect(dest);
+      push = (f) => { q.push(f); n += f.length; while (n > MIC_MAX_BUFFER && q.length > 1) n -= q.shift().length; };
+    }
+    if (ctx.state !== "running") { try { await ctx.resume(); } catch {} }
+    if (ctx.state !== "running") send({ type: "error", text: "co-host mic: the overlay's audio is paused by the browser, so the host can't hear you" });
+    micPipe = { ctx, dest, push };
+    debug("co-host mic ready");
+    return micPipe;
+  }
+
+  function micFeed(buf) {
+    if (!micPipe) return;
+    const pcm = new Int16Array(buf);
+    const f = new Float32Array(pcm.length);
+    for (let i = 0; i < pcm.length; i++) f[i] = pcm[i] / 32768;
+    micPipe.push(f);
+    if (++micChunks % 250 === 0) debug(`mic: ${micChunks} chunks received`);
+  }
+
+  /** A separate copy of the mic stream for each avatar session (closing one doesn't cut the other). */
+  async function micStreamForSession() {
+    const m = await micSetup();
+    return m.dest.stream.clone();
   }
 
   /** Creates a client for a slot. Events only count while the client is the active (or pending) one. */
@@ -162,10 +237,11 @@
       if (old) { try { await old.stopStreaming(); } catch {} }
 
       const token = await fetchToken();
+      const input = wantedMic ? await micStreamForSession() : undefined;
       const c = makeClient(token, wantedMic, activeKey);
       slot.client = c;
       slot.video.muted = false;
-      await c.streamToVideoElement(slot.video.id);
+      await c.streamToVideoElement(slot.video.id, input);
       if (LOOK === "cutout") startKeying();
     } catch (e) {
       debug("start failed: " + e);
@@ -199,12 +275,14 @@
     try {
       const token = await fetchToken();
       if (!pending || pending.key !== key) return; // cancelled meanwhile
+      const input = mic ? await micStreamForSession() : undefined;
+      if (!pending || pending.key !== key) return;
       const c = makeClient(token, mic, key);
       pending.client = c;
       slot.client = c;
       slot.video.classList.add("hidden");
       slot.video.muted = true;
-      await c.streamToVideoElement(slot.video.id);
+      await c.streamToVideoElement(slot.video.id, input);
       debug("next session starting in the background");
     } catch (e) {
       if (pending && pending.key === key) {

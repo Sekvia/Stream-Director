@@ -44,7 +44,10 @@
       <input id="sayText" placeholder="Type something for the host to say right now…" autocomplete="off" />
       <button class="primary" type="submit">Say it</button>
     </form>
-    <div id="feedMeters" class="meters"></div>
+    <div class="meters">
+      <div id="micMeter" class="meter mic hidden"><span class="lbl"></span><div class="bar"><i></i></div></div>
+      <span id="feedMeters" class="meterGroup"></span>
+    </div>
     <div class="columns">
       <div class="col">
         <h3>Host</h3>
@@ -181,6 +184,19 @@
         </label>
         <label class="switch"><input type="checkbox" name="emotion_cues" /> <span>Emotion cues ([happy], [laughter]…)</span></label>
       </div>
+      <h3>Co-host microphone</h3>
+      <div class="micRow">
+        <label class="field">Microphone the host listens to <select name="mic_device" id="micDevice"></select></label>
+        <button type="button" id="refreshMics">Refresh list</button>
+        <button type="button" id="testMic">Test</button>
+        <div class="meter micTest"><span id="micTestLabel">Press Test and say something</span><div class="bar"><i id="micTestBar"></i></div></div>
+      </div>
+      <label class="switch"><input type="checkbox" name="mic_pause_while_host_talks" /> <span>Pause the mic while the host is talking</span></label>
+      <p class="help">Turn on <b>Co-host mic</b> on the Live tab and the host hears you and answers. Stream Director records the
+        microphone itself and shares it: OBS (and Discord, etc.) keep using the same mic at the same time, and OBS needs no special settings.</p>
+      <p class="help"><b>Pause the mic while the host is talking</b> is only for when you use <b>speakers instead of headphones</b>.
+        Then your mic also picks up the avatar's voice, and the host could hear (and answer) itself. With this on, your mic isn't
+        passed to the host while it talks (you can't interrupt it by talking over it). With headphones, leave it off.</p>
       <h3>Claude</h3>
       <div class="grid3">
         <label class="field">Fast model (live lines) <input name="fast_model" /></label>
@@ -231,7 +247,9 @@
     <h3>3. Cut-out look</h3>
     <p>The cut-out look needs an avatar with a flat green background. Create one in Anam Lab (Avatar › Create variant › "replace the background with flat chroma green, keep the person unchanged") and paste its ID in Settings › Cut-out avatar ID.</p>
     <h3>4. Co-host mic (optional)</h3>
-    <p>For the host to hear you, OBS must be started with <code>--enable-media-stream</code>: right-click your OBS shortcut › Properties › Target, add it after the closing quote, e.g. <code>"C:\Program Files\obs-studio\bin\64bit\obs64.exe" --enable-media-stream</code>. Then turn on Co-host mic.</p>
+    <p>Nothing to set up in OBS. Pick your microphone in <b>Settings › Co-host microphone</b> (press Test to check it), then tick
+      <b>Co-host mic</b> on the Live tab. Stream Director shares the mic with OBS, so your stream keeps your voice as usual.</p>
+    <p class="help">Did you add <code>--enable-media-stream</code> to your OBS shortcut for an older version? It isn't needed any more; you can remove it.</p>
   </section>
 </main>
 

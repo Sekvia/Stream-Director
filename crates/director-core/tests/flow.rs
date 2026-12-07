@@ -292,3 +292,134 @@ async fn live_flow_with_fake_claude_and_overlay() {
     assert!(!d.is_running());
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// Waits for the next binary message (co-host mic sound) from the app.
+async fn next_audio(ws: &mut Ws, within: Duration) -> Option<Vec<u8>> {
+    let deadline = tokio::time::Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(left, ws.next()).await {
+            Ok(Some(Ok(Message::Binary(b)))) => return Some(b.to_vec()),
+            Ok(Some(Ok(_))) => continue,
+            _ => return None,
+        }
+    }
+}
+
+/// Counts mic chunks that arrive within `window`, ignoring commands.
+async fn count_audio(ws: &mut Ws, window: Duration) -> usize {
+    let deadline = tokio::time::Instant::now() + window;
+    let mut n = 0;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return n;
+        }
+        match tokio::time::timeout(left, ws.next()).await {
+            Ok(Some(Ok(Message::Binary(_)))) => n += 1,
+            Ok(Some(Ok(_))) => continue,
+            _ => return n,
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn co_host_mic_reaches_the_overlay_and_pauses_while_the_host_talks() {
+    // Development builds can use a test tone instead of a real microphone.
+    std::env::set_var("SD_FAKE_MIC", "1");
+    let (d, mut ws, dir) = setup(|s| {
+        s.mic_mode = true;
+        s.mic_device = "Some mic that isn't plugged in".into(); // the test mic is used regardless
+    })
+    .await;
+    let mut ui = d.subscribe();
+    assert_eq!(d.list_mics().unwrap()[0].name, "Test microphone (tone)");
+
+    d.start().unwrap();
+    let start = expect(&mut ws, "start_session", Duration::from_secs(3)).await;
+    assert_eq!(start["mic"], true);
+
+    // Sound arrives as 40 ms chunks of 16 kHz mono 16-bit PCM, about 25 a second.
+    let chunk = next_audio(&mut ws, Duration::from_secs(3))
+        .await
+        .expect("mic audio");
+    assert_eq!(chunk.len(), 640 * 2); // 16 kHz x 40 ms = 640 samples, 2 bytes each
+    let n = count_audio(&mut ws, Duration::from_secs(1)).await;
+    assert!((18..=32).contains(&n), "{n} chunks in a second");
+
+    // The control panel gets level updates for the mic meter.
+    let mut saw_level = false;
+    while let Ok(ev) = ui.try_recv() {
+        if let director_core::events::UiEvent::MicLevel {
+            level,
+            device,
+            test,
+            ..
+        } = ev
+        {
+            assert!(!test && device == "Test microphone (tone)");
+            saw_level |= level > 0.5;
+        }
+    }
+    assert!(saw_level, "mic level events");
+
+    // Pause option off (default): the mic keeps flowing while the host talks.
+    send(&mut ws, serde_json::json!({"type": "session_started"})).await;
+    d.say("Hello".into());
+    let (id, _) = read_line(&mut ws).await;
+    assert!(
+        count_audio(&mut ws, Duration::from_millis(600)).await >= 8,
+        "mic must not pause by default"
+    );
+    send(
+        &mut ws,
+        serde_json::json!({"type": "speech_done", "id": id}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+
+    // Pause option on: nothing goes out while the host talks, and it resumes afterwards.
+    let mut s = d.settings();
+    s.mic_pause_while_host_talks = true;
+    d.save_settings(s).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    d.say("Hello again".into());
+    let (id, _) = read_line(&mut ws).await;
+    tokio::time::sleep(Duration::from_millis(400)).await; // the engine notices on its next tick
+    while next_audio(&mut ws, Duration::from_millis(50))
+        .await
+        .is_some()
+    {} // drain what was in flight
+    assert_eq!(
+        count_audio(&mut ws, Duration::from_millis(700)).await,
+        0,
+        "mic must pause while the host talks"
+    );
+    send(
+        &mut ws,
+        serde_json::json!({"type": "speech_done", "id": id}),
+    )
+    .await;
+    assert!(
+        count_audio(&mut ws, Duration::from_millis(1500)).await >= 10,
+        "mic must resume after the host finishes"
+    );
+
+    // Turning co-host mode off stops the sound.
+    let mut s = d.settings();
+    s.mic_mode = false;
+    d.save_settings(s).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    while next_audio(&mut ws, Duration::from_millis(50))
+        .await
+        .is_some()
+    {}
+    assert_eq!(
+        count_audio(&mut ws, Duration::from_millis(500)).await,
+        0,
+        "mic off"
+    );
+
+    d.stop();
+    std::fs::remove_dir_all(dir).ok();
+}

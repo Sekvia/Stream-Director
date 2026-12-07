@@ -184,10 +184,25 @@ Closing the window hides it to the **tray** (next to the clock); the app keeps r
 
 ### Co-host mic
 
-For the host to hear you, OBS must be started with `--enable-media-stream`: right-click your OBS shortcut ›
-Properties › Target, and add it after the closing quote, e.g.
-`"C:\Program Files\obs-studio\bin\64bit\obs64.exe" --enable-media-stream`. Then turn on **Co-host mic**.
+Talk to the host and it answers you. Set it up once in **Settings › Co-host microphone**:
+
+1. Pick the **microphone** the host should listen to (or leave *Windows default*). **Refresh list** if you just
+   plugged one in.
+2. Press **Test** and say something: the meter moves and it tells you whether it heard you.
+3. Tick **Co-host mic** on the Live tab. It works with the avatar on (not in Test mode); the Live tab shows a mic meter.
+
+Nothing to change in OBS. Stream Director records the mic itself in Windows' shared mode, so OBS (and Discord, or
+anything else) keeps using the same mic at the same time, and your stream audio stays exactly as it was. The sound goes
+from the app to the overlay on your own PC and from there to Anam, which turns your speech into text.
 What you say to the host jumps the queue, like the Say it box.
+
+**Pause the mic while the host is talking** (off by default): only for **speakers instead of headphones**. With
+speakers, your mic also picks up the avatar's voice, and the host could hear (and answer) itself. With this on, your
+mic isn't passed to the host while it talks or for a moment after; the catch is that you can't interrupt the host by
+talking over it. With headphones, leave it off.
+
+*Older versions needed OBS started with `--enable-media-stream`. That's no longer needed; you can remove it from your
+OBS shortcut.*
 
 ## Presets: how the host decides when to talk
 
@@ -372,6 +387,7 @@ The Avatar chip on the Live tab shows the time left in the current session.
 | Fast model / Effort | The Claude model for live lines (default `claude-haiku-5-5`, effort `low` for speed). |
 | Slow model / Summary every (minutes) | Every few minutes a stronger model writes a short summary of the stream so far (topics, running jokes, regular chatters), so the host remembers the stream. 0 = off. |
 | Twitch channel, YouTube live video | See *Chat*. |
+| Co-host microphone, Pause the mic while the host is talking | See *Co-host mic*. |
 | OBS host / port | Where OBS's WebSocket server is (default `127.0.0.1:4455`). |
 | Overlay server port | The local port the overlay page is served on (default 47800). Change it if another program uses it, then copy the overlay URLs again. |
 | Open log folder | The app's log file, useful when something goes wrong. |
@@ -388,6 +404,8 @@ The Avatar chip on the Live tab shows the time left in the current session.
 
 - **API keys** are stored in Windows Credential Manager, never in files or logs.
 - **Screenshots** of your OBS output (or feed windows) are sent to the Claude API only when the host speaks.
+- Your **microphone** is only used while *Co-host mic* is on and the avatar runs: its sound goes to the overlay on your
+  PC and on to Anam for speech-to-text. Stream Director doesn't record or save it.
 - The **overlay server** only listens on your own PC (`127.0.0.1`) and requires the random key in the overlay URL.
 - Settings are stored in `%APPDATA%\com.sekvia.streamdirector\settings.json`.
 
@@ -400,6 +418,8 @@ The Avatar chip on the Live tab shows the time left in the current session.
 | Overlay chip says *not connected* | Check the Browser Source URL in OBS (copy it again from the OBS setup tab), and that the source is visible. |
 | Avatar doesn't appear | Test the Anam key and persona ID in Settings. Add `&debug=1` to the overlay URL to see what the overlay is doing. |
 | No sound from the host | Tick **Control audio via OBS** on the Browser Source and check its volume in the OBS mixer. |
+| The host doesn't hear me | Settings › Co-host microphone › **Test** with the right mic. *Co-host mic* must be ticked and Test mode off; the Live tab's mic meter should move when you talk. |
+| The host answers itself | You're on speakers: turn on **Pause the mic while the host is talking** (or use headphones). |
 | Host comments on its own avatar | Make sure you're on version 0.2.0 or newer. |
 | Host talks too much / too little | Raise / lower *Min silence* and *Say something after*; raise *Change needed to react*. |
 | Lines too long | Lower *Max words per line*. |

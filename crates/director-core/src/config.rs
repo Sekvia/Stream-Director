@@ -195,8 +195,14 @@ pub struct Settings {
     pub presets: Vec<Preset>,
     /// Text-only test mode: no avatar, lines only appear in the app (saves Anam minutes).
     pub dry_run: bool,
-    /// Co-host mode: the host hears your microphone (needs OBS started with --enable-media-stream).
+    /// Co-host mode: the host hears your microphone. Stream Director records the mic itself, in
+    /// Windows' shared mode, so OBS keeps using it too.
     pub mic_mode: bool,
+    /// Microphone for co-host mode, by the name Windows shows; empty = the Windows default mic.
+    pub mic_device: String,
+    /// Don't pass the mic on while the host is talking. For speakers instead of headphones: stops
+    /// the avatar's own voice from going back in through the mic.
+    pub mic_pause_while_host_talks: bool,
 
     // --- App ---
     pub server_port: u16,
@@ -235,6 +241,8 @@ impl Default for Settings {
             presets: builtin_presets(),
             dry_run: true,
             mic_mode: false,
+            mic_device: String::new(),
+            mic_pause_while_host_talks: false,
             server_port: 47800,
             overlay_key: uuid::Uuid::new_v4().simple().to_string(),
         }

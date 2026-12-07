@@ -25,6 +25,8 @@ keyring = { version = "3", features = ["windows-native", "linux-native"] }
 
 [target.'cfg(windows)'.dependencies]
 xcap = "0.9"
+# Microphone capture for co-host mode (WASAPI shared mode: other apps such as OBS keep using the mic).
+cpal = "0.18"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

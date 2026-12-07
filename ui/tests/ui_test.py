@@ -28,6 +28,13 @@ window.__TAURI__ = {
       case 'overlay_url': return 'http://127.0.0.1:47800/overlay?k=abc&look=' + args.look;
       case 'list_windows': return [{title:'Sofia live - YouTube - Brave', app:'brave', width:800, height:450}];
       case 'test_claude': return ['Claude answered', 900];
+      case 'list_mics': return [{name:'Microphone (USB Audio)', is_default:true}, {name:'Headset Mic (Wireless)', is_default:false}];
+      case 'test_mic': {
+        const cb = window.__listeners['director'];
+        for (const l of [0.2, 0.7, 0.5]) cb({payload:{type:'mic_level', level:l, paused:false, device:args.device, test:true}});
+        window.__testBar = document.getElementById('micTestBar').style.width;
+        return {device: args.device || 'Microphone (USB Audio)', peak: 0.72};
+      }
       case 'check_update': return null;
       default: return null;
     }
@@ -114,12 +121,47 @@ with sync_playwright() as p:
     pg.select_option("#presetSelect", "browsing"); pg.wait_for_timeout(50)  # back to the saved values
     pg.screenshot(path="/tmp/ui_presets_sliders.png", full_page=True)
     pg.click("button[data-tab=settings]"); pg.wait_for_timeout(100)
+
+    # Co-host microphone: pick a mic, test it, pause option off by default.
+    opts = pg.evaluate("[...document.querySelectorAll('#micDevice option')].map(o => [o.value, o.textContent])")
+    check(opts == [["", "Windows default (Microphone (USB Audio))"], ["Microphone (USB Audio)", "Microphone (USB Audio)"],
+                   ["Headset Mic (Wireless)", "Headset Mic (Wireless)"]], f"mic list {opts}")
+    check(pg.input_value("#micDevice") == "", "default mic selected at first")
+    check(not pg.is_checked("input[name=mic_pause_while_host_talks]"), "pause while the host talks is off by default")
+    check("speakers instead of headphones" in pg.inner_text("#tab-settings"), "pause option explains it's for speakers")
+    pg.select_option("#micDevice", "Headset Mic (Wireless)")
+    pg.click("#testMic"); pg.wait_for_timeout(200)
+    check(pg.evaluate("window.__testBar") == "50%", f"test meter moves ({pg.evaluate('window.__testBar')})")
+    check('Heard you on "Headset Mic (Wireless)"' in pg.inner_text("#micTestLabel"), pg.inner_text("#micTestLabel"))
+    tested = [c for c in pg.evaluate("window.__calls") if c[0] == "test_mic"]
+    check(tested and tested[-1][1]["device"] == "Headset Mic (Wireless)", "test uses the chosen (unsaved) mic")
     pg.click("#settingsForm button[type=submit]"); pg.wait_for_timeout(200)
     pg.screenshot(path="/tmp/ui_settings.png", full_page=True)
     saves = [c for c in pg.evaluate("window.__calls") if c[0] == "save_settings"]
     port = saves[-1][1]["settings"]["obs"]["port"]
     check(isinstance(port, int), f"OBS port saved as a number ({port!r})")
+    saved = saves[-1][1]["settings"]
+    check(saved["mic_device"] == "Headset Mic (Wireless)" and saved["mic_pause_while_host_talks"] is False, "mic choice saved")
+    pg.check("input[name=mic_pause_while_host_talks]"); pg.click("#settingsForm button[type=submit]"); pg.wait_for_timeout(200)
+    saves = [c for c in pg.evaluate("window.__calls") if c[0] == "save_settings"]
+    check(saves[-1][1]["settings"]["mic_pause_while_host_talks"] is True, "pause option saved")
+    pg.click("#refreshMics"); pg.wait_for_timeout(100)
+    check(pg.input_value("#micDevice") == "Headset Mic (Wireless)", "refreshing the list keeps the choice")
+
+    # Live tab: the mic meter shows the mic in use and when it's paused.
+    pg.click("button[data-tab=live]")
+    pg.evaluate("""() => window.__listeners['director']({payload:{type:'mic_level', level:0.6, paused:false, device:'Headset Mic (Wireless)', test:false}})""")
+    check(pg.is_visible("#micMeter") and "Headset Mic (Wireless)" in pg.inner_text("#micMeter"), "live mic meter shows the mic")
+    pg.evaluate("""() => window.__listeners['director']({payload:{type:'mic_level', level:0.1, paused:true, device:'Headset Mic (Wireless)', test:false}})""")
+    check("paused while the host talks" in pg.inner_text("#micMeter"), "mic meter says when it's paused")
+    pg.screenshot(path="/tmp/ui_live_mic.png")
+    pg.click("#liveMic"); pg.wait_for_timeout(150)
+    check("Headset Mic (Wireless)" in pg.inner_text("#toast"), f"co-host mic toast names the mic ({pg.inner_text('#toast')!r})")
+    check("enable-media-stream" not in pg.inner_text("#toast"), "no OBS start-up flag needed")
+    pg.evaluate("""() => window.__listeners['director']({payload:{type:'status', running:false, quiet:false, preset:'', dry_run:true, overlay_connected:false, avatar_live:false, obs_connected:false, chat_rate_per_min:0, speaking:false}})""")
+    check(not pg.is_visible("#micMeter"), "mic meter hides when stopped")
     pg.click("button[data-tab=setup]"); pg.wait_for_timeout(300)
+    check("Nothing to set up in OBS" in pg.inner_text("#tab-setup"), "OBS setup: co-host mic needs no OBS changes")
     pg.screenshot(path="/tmp/ui_setup.png", full_page=True)
     b.close()
 

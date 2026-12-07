@@ -8,11 +8,12 @@ use crate::chat::{self, IncomingChat, Logger};
 use crate::config::{FeedKind, LookTarget, Preset, Settings};
 use crate::events::*;
 use crate::memory::Memory;
+use crate::mic;
 use crate::secrets::{self, SecretKey};
 use crate::session::{ClockAction, SessionClock};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc};
@@ -36,6 +37,12 @@ pub(crate) struct Inner {
     ui_tx: broadcast::Sender<UiEvent>,
     pub(crate) overlay_tx: broadcast::Sender<OverlayCommand>,
     pub(crate) overlay_clients: AtomicUsize,
+    /// Co-host mic sound for the overlay (16 kHz mono 16-bit PCM chunks).
+    pub(crate) mic_tx: broadcast::Sender<Arc<Vec<u8>>>,
+    /// The host is talking right now (or just finished): used by the mic pause option.
+    host_talking: AtomicBool,
+    /// Settings › Pause the mic while the host is talking.
+    mic_pause: AtomicBool,
     /// Some(mic) while an avatar session should be running.
     session_wanted: Mutex<Option<bool>>,
     cmd_tx: Mutex<Option<mpsc::UnboundedSender<EngineCmd>>>,
@@ -56,6 +63,7 @@ impl Director {
         let _ = settings.save(&settings_path);
         let (ui_tx, _) = broadcast::channel(512);
         let (overlay_tx, _) = broadcast::channel(512);
+        let (mic_tx, _) = broadcast::channel(64);
         let status = Status {
             preset: settings.preset().name,
             dry_run: settings.dry_run,
@@ -68,6 +76,9 @@ impl Director {
                 ui_tx,
                 overlay_tx,
                 overlay_clients: AtomicUsize::new(0),
+                mic_tx,
+                host_talking: AtomicBool::new(false),
+                mic_pause: AtomicBool::new(false),
                 session_wanted: Mutex::new(None),
                 cmd_tx: Mutex::new(None),
                 run_task: Mutex::new(None),
@@ -161,6 +172,49 @@ impl Director {
             st.avatar_live = false;
         });
         self.log(LogLevel::Info, "Director stopped");
+    }
+
+    /// Microphones co-host mode can use.
+    pub fn list_mics(&self) -> anyhow::Result<Vec<mic::MicInfo>> {
+        mic::list()
+    }
+
+    /// Records a microphone for a few seconds and sends its level to the control panel (the
+    /// Settings test button). Returns the mic actually used and the loudest level heard (0..1).
+    pub async fn test_mic(&self, device: String) -> anyhow::Result<(String, f32)> {
+        let (tx, mut rx) = mpsc::channel(64);
+        let capture = tokio::task::spawn_blocking(move || mic::start(&device, tx)).await??;
+        let name = capture.device.clone();
+        let end = tokio::time::Instant::now() + Duration::from_secs(4);
+        let (mut peak, mut window) = (0f32, 0f32);
+        let mut last = Instant::now();
+        let emit = |level: f32, device: &str| {
+            self.inner.emit(UiEvent::MicLevel {
+                level,
+                paused: false,
+                device: device.to_string(),
+                test: true,
+            })
+        };
+        let result = loop {
+            match tokio::time::timeout_at(end, rx.recv()).await {
+                Ok(Some(mic::MicMsg::Chunk(c))) => {
+                    let l = mic::level(&c);
+                    peak = peak.max(l);
+                    window = window.max(l);
+                    if last.elapsed() >= Duration::from_millis(120) {
+                        emit(window, &name);
+                        window = 0.0;
+                        last = Instant::now();
+                    }
+                }
+                Ok(Some(mic::MicMsg::Error(e))) => break Err(anyhow::anyhow!(e)),
+                Ok(None) | Err(_) => break Ok((name.clone(), peak)),
+            }
+        };
+        drop(capture);
+        emit(0.0, "");
+        result
     }
 
     pub fn say(&self, text: String) {
@@ -351,6 +405,111 @@ struct Speaking {
     focus: Option<(usize, Vec<u8>)>,
 }
 
+/// The co-host mic while it records. Dropping it stops the recording.
+struct MicRun {
+    /// The `mic_device` setting it was started for.
+    setting: String,
+    _capture: mic::Capture,
+    forward: JoinHandle<()>,
+}
+
+impl Drop for MicRun {
+    fn drop(&mut self) {
+        self.forward.abort();
+    }
+}
+
+/// Starts, switches or stops the co-host mic to match the settings (mic only with the avatar on).
+fn sync_mic(inner: &Arc<Inner>, run: &mut Option<MicRun>, s: &Settings) {
+    inner
+        .mic_pause
+        .store(s.mic_pause_while_host_talks, Ordering::Relaxed);
+    let wanted = s.mic_mode && !s.dry_run;
+    if !wanted {
+        if run.take().is_some() {
+            inner.emit(UiEvent::MicLevel {
+                level: 0.0,
+                paused: false,
+                device: String::new(),
+                test: false,
+            });
+        }
+        return;
+    }
+    if run.as_ref().is_some_and(|r| r.setting == s.mic_device) {
+        return;
+    }
+    *run = None; // close the old mic before opening another
+    let (tx, rx) = mpsc::channel(64);
+    match mic::start(&s.mic_device, tx) {
+        Ok(capture) => {
+            if capture.fell_back {
+                inner.log(
+                    LogLevel::Warn,
+                    format!(
+                        "Microphone \"{}\" not found; using the Windows default \"{}\" instead",
+                        s.mic_device, capture.device
+                    ),
+                );
+            }
+            inner.log(
+                LogLevel::Info,
+                format!(
+                    "Co-host mic: listening to \"{}\" (shared, OBS can use it too){}",
+                    capture.device,
+                    if s.mic_pause_while_host_talks {
+                        ", paused while the host talks"
+                    } else {
+                        ""
+                    }
+                ),
+            );
+            let forward = tokio::spawn(forward_mic(inner.clone(), capture.device.clone(), rx));
+            *run = Some(MicRun {
+                setting: s.mic_device.clone(),
+                _capture: capture,
+                forward,
+            });
+        }
+        Err(e) => inner.log(LogLevel::Error, format!("Co-host mic: {e:#}")),
+    }
+}
+
+/// Passes mic sound on to the overlay (unless paused while the host talks) and reports the level.
+async fn forward_mic(inner: Arc<Inner>, device: String, mut rx: mpsc::Receiver<mic::MicMsg>) {
+    let (mut window, mut paused_any, mut warned) = (0f32, false, false);
+    let mut last = Instant::now();
+    while let Some(msg) = rx.recv().await {
+        match msg {
+            mic::MicMsg::Chunk(c) => {
+                let paused = inner.mic_pause.load(Ordering::Relaxed)
+                    && inner.host_talking.load(Ordering::Relaxed);
+                if !paused {
+                    let _ = inner.mic_tx.send(Arc::new(mic::to_bytes(&c)));
+                }
+                window = window.max(mic::level(&c));
+                paused_any |= paused;
+                if last.elapsed() >= Duration::from_millis(150) {
+                    inner.emit(UiEvent::MicLevel {
+                        level: window,
+                        paused: paused_any,
+                        device: device.clone(),
+                        test: false,
+                    });
+                    (window, paused_any) = (0.0, false);
+                    last = Instant::now();
+                }
+            }
+            mic::MicMsg::Error(e) => {
+                if !warned {
+                    warned = true;
+                    inner.log(LogLevel::Warn, e);
+                }
+            }
+        }
+    }
+}
+
 struct Tasks {
     capture: Option<JoinHandle<()>>,
     twitch: Option<(String, JoinHandle<()>)>,
@@ -395,6 +554,8 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
     };
     restart_capture(&mut tasks, &settings, cap_tx.clone(), log.clone());
     sync_chat(&inner, &mut tasks, &settings, &chat_tx, &log);
+    let mut mic_run: Option<MicRun> = None;
+    sync_mic(&inner, &mut mic_run, &settings);
 
     let mut memory = Memory::default();
     let mut feeds: Vec<FeedTrack> = Vec::new();
@@ -474,6 +635,7 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                         restart_capture(&mut tasks, &settings, cap_tx.clone(), log.clone());
                     }
                     sync_chat(&inner, &mut tasks, &settings, &chat_tx, &log);
+                    sync_mic(&inner, &mut mic_run, &settings);
                 }
                 EngineCmd::Overlay(ev) => match ev {
                     OverlayEvent::SpeechDone { id } => {
@@ -664,6 +826,8 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                         last_line_end = t;
                     }
                 }
+                // For the mic pause option: talking, plus a moment after (the last words still play).
+                inner.host_talking.store(speaking.is_some() || t < last_line_end + 0.6, Ordering::Relaxed);
 
                 if t - last_status >= 1.0 {
                     last_status = t;

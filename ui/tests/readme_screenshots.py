@@ -15,7 +15,8 @@ VERSION = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text())["vers
 base = json.loads(subprocess.check_output(
     ["cargo", "run", "-q", "-p", "director-core", "--example", "default_settings"], cwd=ROOT))
 base.update(youtube_video="@examplechannel", twitch_channel="examplechannel", kick_channel="examplechannel",
-            anam_persona_id="demo-persona-0000", cutout_avatar_id="demo-cutout-0000", dry_run=False)
+            anam_persona_id="demo-persona-0000", cutout_avatar_id="demo-cutout-0000", dry_run=False,
+            mic_mode=True, mic_device="Microphone (USB Audio)")
 
 FEEDS = ["City hall steps", "Main square, north side", "River bridge", "Station forecourt", "Harbour front",
          "Side street by the museum"]
@@ -40,6 +41,7 @@ window.__TAURI__ = {
       case 'secret_status': return {anthropic:true, anam:true, obs_password:true, youtube_api_key:true};
       case 'overlay_url': return 'http://127.0.0.1:47800/overlay?k=demo1234&look=' + args.look;
       case 'list_windows': return [];
+      case 'list_mics': return [{name:'Microphone (USB Audio)', is_default:true}, {name:'Headset Mic (Wireless)', is_default:false}];
       case 'check_update': return null;
       default: return null;
     }
@@ -75,6 +77,7 @@ BROWSING = [
          "overlay_connected": True, "avatar_live": True, "session_secs_left": 412, "obs_connected": True,
          "chat_rate_per_min": 14, "speaking": True}),
     (1, {"type": "feed_scores", "scores": [{"label": "OBS output", "change": 0.22, "ok": True}]}),
+    (0, {"type": "mic_level", "level": 0.55, "paused": False, "device": "Microphone (USB Audio)", "test": False}),
     (3, line(1, "screen", "That headline is doing a lot of work. “Fastest ever”, in one benchmark, at 4K, with the fans screaming.", 820)),
     (4, chat(1, "youtube", "mapleleaf_mike", "wait is that the new GPU review?")),
     (3, chat(2, "twitch", "pixelpanda", "the comment section is already on fire lol")),
