@@ -33,8 +33,9 @@ your stream and reads your live chat, decides when to say something and what, wr
 11. [Costs](#costs)
 12. [Privacy and security](#privacy-and-security)
 13. [Troubleshooting](#troubleshooting)
-14. [Development](#development)
-15. [License](#license)
+14. [Contributing](#contributing)
+15. [Roadmap](#roadmap)
+16. [License](#license)
 
 ---
 
@@ -98,6 +99,8 @@ You can also check manually in Settings › Updates.
 2. `git clone https://github.com/Sekvia/stream-director`
 3. Double-click `scripts\build.bat`. It pulls the latest code, builds, and opens the folder with the installer
    (`target\release\bundle\nsis`).
+
+   For tests and changing the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## First-time setup
 
@@ -405,49 +408,12 @@ The Avatar chip on the Live tab shows the time left in the current session.
 | Can't start: port in use | Another copy of the app is running (check the tray), or change *Overlay server port*. |
 | Something else | Settings › **Open log folder** and look at `stream-director.log`. |
 
-## Development
+## Contributing
 
-```
-crates/director-core   engine: decisions, Claude, capture, chat, Anam sessions & handover, local overlay server
-src-tauri              desktop app shell (tray, window, commands)
-ui                     control panel (plain HTML/CSS/JS)
-overlay                OBS overlay page + vendored Anam JS SDK (MIT)
-scripts                Windows build scripts
-```
+Want to change the code, run the tests or make a release? See [CONTRIBUTING.md](CONTRIBUTING.md): code layout,
+tests, screenshots and icons, and how releases and signed updates work.
 
-```
-cargo test -p director-core               # unit tests + end-to-end flow tests (fake Claude + fake overlay)
-python overlay/tests/handover_test.py     # overlay handover logic in a browser (fake Anam SDK)
-cargo run -p stream-director              # run the app
-scripts\run-dev.bat                       # development run on Windows, with a console window
-```
-
-Development builds read `SD_CLAUDE_URL` and `SD_SECRET_<NAME>` environment variables for tests; release builds ignore them.
-
-New decision rules are added as a new `Algorithm` in `crates/director-core/src/config.rs` and a branch in
-`crates/director-core/src/algorithm.rs`, which is a pure function with its own tests.
-
-### Releases (maintainers)
-
-Releases are built by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) whenever the
-app version changes on `main`:
-
-1. Bump the version in `Cargo.toml` (`[workspace.package]`) and `src-tauri/tauri.conf.json`.
-2. Add a `## <version>` section at the top of [`CHANGELOG.md`](CHANGELOG.md). It's the "what's new" text users see
-   in the app's update banner and on the release page.
-3. Push to `main`. A quick check sees that the version has no release yet; a Windows runner then runs the tests,
-   builds and signs the installer, and publishes release `v<version>` (creating the tag) with the installer and
-   `latest.json` (the manifest the app's updater reads). Pushes that don't change the version publish nothing.
-
-Signing: updates are signed with a private key whose public half is in `src-tauri/tauri.conf.json`
-(`plugins.updater.pubkey`). The private key and its password are repository secrets
-`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep a backup of both: without them, installed
-copies can't verify new updates and users would have to reinstall manually. Local builds (`scripts\build.bat`) don't
-need the key; they just don't produce update files.
-
-Every push to `main` also runs the engine tests ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
-
-### Roadmap
+## Roadmap
 
 - Captions overlay for what the host says
 - OBS actions triggered by the host (switch scenes, show lower thirds)
