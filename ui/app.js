@@ -251,7 +251,10 @@ function explainPreset() {
 $("#presetSelect").addEventListener("change", (e) => { editingPreset = e.target.value; fillPresetForm(); });
 $("#savePresetBtn").addEventListener("click", async () => {
   readPresetForm(S.presets.find((x) => x.id === editingPreset));
-  await saveSettings("Preset saved");
+  const note = !status.running ? "Preset saved"
+    : editingPreset === S.active_preset ? "Preset saved: the host uses it from its next line"
+    : "Preset saved for later (the Live tab is running a different preset)";
+  await saveSettings(note);
 });
 $("#dupPresetBtn").addEventListener("click", async () => {
   const src = S.presets.find((x) => x.id === editingPreset);

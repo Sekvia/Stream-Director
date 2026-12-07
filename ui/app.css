@@ -97,6 +97,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px;
 input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(222, 72, 41, .35); }
 .sliders .ends { display: flex; justify-content: space-between; font-size: 11px; margin-top: -4px; }
 .sliders .help { font-size: 12px; line-height: 1.45; margin: 4px 0 0; }
+.saveNote { font-size: 12px; margin: -4px 0 12px; max-width: 900px; }
 .hidden { display: none !important; }
 .toast { position: fixed; right: 18px; bottom: 18px; background: #2b3242; color: #fff; padding: 10px 14px; border-radius: 9px; max-width: 460px; box-shadow: 0 6px 20px rgba(0,0,0,.4); }
 .toast.error { background: #6b1f25; }

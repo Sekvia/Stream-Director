@@ -98,6 +98,8 @@ with sync_playwright() as p:
     check("relaxed" in pg.inner_text("#v_change_threshold"), f"change label follows the slider ({pg.inner_text('#v_change_threshold')})")
     check("60% chat" in pg.inner_text("#v_chat_weight"), "chat label follows the slider")
     pg.click("#savePresetBtn"); pg.wait_for_timeout(100)
+    check("press Save preset" in pg.inner_text(".saveNote"), "Presets tab explains when changes apply")
+    check("for later" in pg.inner_text("#toast"), f"saving a preset that isn't running says so ({pg.inner_text('#toast')!r})")
     saves = [c for c in pg.evaluate("window.__calls") if c[0] == "save_settings"]
     saved = next(x for x in saves[-1][1]["settings"]["presets"] if x["id"] == "browsing")
     check(saved["change_threshold"] == 0.3 and saved["chat_weight"] == 0.6,
@@ -107,6 +109,8 @@ with sync_playwright() as p:
     check("Only used by Adaptive" in pg.inner_text("#h_chat_busy_rate"), "busy chat explains when it is used")
     pg.select_option("#p_algorithm", "feed_rotation"); pg.wait_for_timeout(50)
     check("Not used by Feed rotation" in pg.inner_text("#h_change_threshold"), "Feed rotation says change isn't used")
+    pg.select_option("#presetSelect", settings["active_preset"]); pg.click("#savePresetBtn"); pg.wait_for_timeout(100)
+    check("from its next line" in pg.inner_text("#toast"), f"saving the running preset says it applies now ({pg.inner_text('#toast')!r})")
     pg.select_option("#presetSelect", "browsing"); pg.wait_for_timeout(50)  # back to the saved values
     pg.screenshot(path="/tmp/ui_presets_sliders.png", full_page=True)
     pg.click("button[data-tab=settings]"); pg.wait_for_timeout(100)

@@ -201,6 +201,9 @@ host's personality), an **algorithm** (how to choose between talking about the s
 | **Protest multi-view** | Feed rotation | Constant commentary across several live feeds, bridging chat in |
 
 Edit any preset in the **Presets** tab. **Duplicate** makes your own copy; **Reset to default** restores a built-in one.
+Changes take effect as soon as you press **Save preset**, even while the director is running (no need to stop and
+start): the line being said finishes as it was, the next one uses the new settings. Only the preset picked on the Live
+tab is in use; saving a different one stores it for later. Switching presets on the Live tab also works mid-stream.
 
 ![Presets tab: algorithm, style, timing, and sliders for change and chat share with explanations](docs/screenshots/presets.png)
 

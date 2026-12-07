@@ -3,6 +3,11 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.3.4
+
+- Presets tab: a short note under the buttons explains that changes take effect as soon as you press *Save preset*, even while the director is running. No need to stop and start.
+- The "Preset saved" message now tells you whether the change is live right now, or saved for later because the Live tab is running a different preset.
+
 ## 0.3.3
 
 - New look: Stream Director has its own logo, on the app window, the taskbar, the tray, the installer and the desktop shortcut. The app's highlight colour now matches it.
