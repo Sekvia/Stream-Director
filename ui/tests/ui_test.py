@@ -115,6 +115,12 @@ with sync_playwright() as p:
     pg.fill("#p_pickiness", "0"); pg.wait_for_timeout(50)
     check(pg.inner_text("#v_pickiness") == "Talkative" and "always says something" in pg.inner_text("#h_pickiness")
           and "Say something after" in pg.inner_text("#h_pickiness"), "Talkative explained")
+    check(pg.inner_text("#v_tone") == "Open" and "never announces what it won't talk about" in pg.inner_text("#h_tone"),
+          f"topics & tone starts at Open ({pg.inner_text('#v_tone')})")
+    pg.fill("#p_tone", "0"); pg.wait_for_timeout(50)
+    check(pg.inner_text("#v_tone") == "Family-friendly" and "clean language" in pg.inner_text("#h_tone"), "Family-friendly explained")
+    pg.fill("#p_tone", "2"); pg.wait_for_timeout(50)
+    check(pg.inner_text("#v_tone") == "Mature (18+)" and "Still no sexual content" in pg.inner_text("#h_tone"), "Mature explained")
     pg.fill("#p_change_threshold", "0.3"); pg.fill("#p_chat_weight", "0.6"); pg.wait_for_timeout(50)
     check("relaxed" in pg.inner_text("#v_change_threshold"), f"change label follows the slider ({pg.inner_text('#v_change_threshold')})")
     check("60% chat" in pg.inner_text("#v_chat_weight"), "chat label follows the slider")
@@ -123,6 +129,7 @@ with sync_playwright() as p:
     check("for later" in pg.inner_text("#toast"), f"saving a preset that isn't running says so ({pg.inner_text('#toast')!r})")
     saves = [c for c in pg.evaluate("window.__calls") if c[0] == "save_settings"]
     saved = next(x for x in saves[-1][1]["settings"]["presets"] if x["id"] == "browsing")
+    check(saved["tone"] == "mature", f"topics & tone saved as a word ({saved['tone']!r})")
     check(saved["pickiness"] == "talkative", f"picky about speaking saved as a word ({saved['pickiness']!r})")
     check(saved["change_threshold"] == 0.3 and saved["chat_weight"] == 0.6,
           f"slider values saved as numbers ({saved['change_threshold']!r}, {saved['chat_weight']!r})")

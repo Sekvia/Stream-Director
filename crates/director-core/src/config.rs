@@ -48,6 +48,19 @@ pub enum Pickiness {
     Selective,
 }
 
+/// How openly the host talks about sensitive topics, and how it talks ("Topics & tone").
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    /// Clean language; heated topics get a short neutral reply or a change of subject.
+    FamilyFriendly,
+    /// Any topic chat brings up, handled directly and fairly; casual language.
+    #[default]
+    Open,
+    /// 18+: blunt opinions, strong language, dark humour, controversial topics head-on.
+    Mature,
+}
+
 /// A stream style: personality add-on plus timing and decision rules.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -74,6 +87,8 @@ pub struct Preset {
     pub max_words: u32,
     /// How readily the host stays silent when it could speak.
     pub pickiness: Pickiness,
+    /// How openly it handles sensitive topics, and its language.
+    pub tone: Tone,
 }
 
 impl Default for Preset {
@@ -92,6 +107,7 @@ impl Default for Preset {
             chat_busy_rate: 20.0,
             max_words: 35,
             pickiness: Pickiness::Normal,
+            tone: Tone::Open,
         }
     }
 }
@@ -329,6 +345,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             chat_busy_rate: 15.0,
             max_words: 35,
             pickiness: Pickiness::Normal,
+            tone: Tone::Open,
         },
         Preset {
             id: "browsing".into(),
@@ -344,6 +361,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             chat_busy_rate: 20.0,
             max_words: 35,
             pickiness: Pickiness::Normal,
+            tone: Tone::Open,
         },
         Preset {
             id: "production".into(),
@@ -359,6 +377,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             chat_busy_rate: 15.0,
             max_words: 40,
             pickiness: Pickiness::Normal,
+            tone: Tone::Open,
         },
         Preset {
             id: "gaming".into(),
@@ -374,6 +393,7 @@ pub fn builtin_presets() -> Vec<Preset> {
             chat_busy_rate: 25.0,
             max_words: 20,
             pickiness: Pickiness::Normal,
+            tone: Tone::Open,
         },
         Preset {
             id: "protest".into(),
@@ -392,6 +412,7 @@ Separate what you can see from what you think. Never invent numbers, names or ev
             chat_busy_rate: 30.0,
             max_words: 45,
             pickiness: Pickiness::Normal,
+            tone: Tone::Open,
         },
     ]
 }

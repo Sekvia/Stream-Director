@@ -3,6 +3,12 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.4.4
+
+- New preset setting, *Topics & tone*: Family-friendly (clean, heated topics kept short), Open (the default: talks about whatever chat brings up, politics and religion included, directly and fairly) or Mature 18+ (blunt opinions, strong language, dark humour). Each preset has its own.
+- The host no longer keeps saying it won't go into politics (or any other topic). At every level it never announces what it won't talk about and never repeats a refusal; it just answers something else.
+- To give the host your views, write them in the personality (Settings) or the preset's style.
+
 ## 0.4.3
 
 - *Picky about speaking* has a new step between Normal and Selective: **Reserved**. The host speaks when something new or noteworthy happens or chat has something worth answering, and lets small or repetitive things pass. Presets set to Selective stay Selective.

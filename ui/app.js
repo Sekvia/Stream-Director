@@ -202,11 +202,16 @@ $$(".chatToggles [data-platform] input").forEach((box) => box.addEventListener("
 // "Picky about speaking": stored as a word, shown as a 3-step slider.
 const PICKINESS = ["talkative", "normal", "reserved", "selective"];
 const PICKINESS_LABEL = { talkative: "Talkative", normal: "Normal", reserved: "Reserved", selective: "Selective" };
+// "Topics & tone": also a word, shown as a 3-step slider.
+const TONES = ["family_friendly", "open", "mature"];
+const TONE_LABEL = { family_friendly: "Family-friendly", open: "Open", mature: "Mature (18+)" };
 function fillPresetForm() {
   const p = S.presets.find((x) => x.id === editingPreset);
   if (!p) return;
   const pi = PICKINESS.indexOf(p.pickiness);
   $("#p_pickiness").value = pi < 0 ? 1 : pi;
+  const ti = TONES.indexOf(p.tone);
+  $("#p_tone").value = ti < 0 ? 1 : ti;
   // A hand-edited value above the slider's normal range still shows (and saves) as it is.
   $("#p_change_threshold").max = Math.max(0.5, p.change_threshold || 0);
   for (const f of PRESET_FIELDS) $("#p_" + f).value = p[f];
@@ -221,6 +226,7 @@ function readPresetForm(p) {
   }
   p.max_words = Math.round(p.max_words);
   p.pickiness = PICKINESS[+$("#p_pickiness").value] || "normal";
+  p.tone = TONES[+$("#p_tone").value] || "open";
 }
 
 // Plain-language help under the sliders; follows the chosen algorithm and the slider positions.
@@ -280,13 +286,25 @@ function explainPreset() {
         + "stay quiet otherwise.",
     }[picky] + " \"Say something after\" still makes it fill long silences.";
 
+  const tone = TONES[+$("#p_tone").value] || "open";
+  $("#v_tone").textContent = TONE_LABEL[tone];
+  $("#h_tone").textContent = {
+    family_friendly: "Family-friendly: clean language. Politics, religion and other heated topics get a short, neutral reply "
+      + "or a change of subject.",
+    open: "Open: the host talks about whatever chat brings up (politics, religion, news, money, conflicts) directly and "
+      + "fairly, in casual language with the odd mild swear.",
+    mature: "Mature (18+): blunt opinions, strong language and dark humour; controversial topics head-on. Still no sexual "
+      + "content, slurs or harassment.",
+  }[tone] + " At every level it never announces what it won't talk about or repeats a refusal. To give the host your "
+    + "views, write them in the personality (Settings) or this preset's style.";
+
   $("#h_chat_busy_rate").textContent = adaptive
     ? `At ${busy} messages a minute the host aims for exactly ${pct}% chat. Busier chat raises that (up to `
       + `${Math.min(95, Math.round(pct * 1.5))}% at ${busy * 1.5}+/min), quieter chat lowers it (down to `
       + `${Math.round(pct * 0.25)}%).`
     : "Only used by Adaptive and Feed rotation, which give chat more turns when it gets busy.";
 }
-["#p_algorithm", "#p_change_threshold", "#p_chat_weight", "#p_chat_busy_rate", "#p_pickiness"].forEach((id) =>
+["#p_algorithm", "#p_change_threshold", "#p_chat_weight", "#p_chat_busy_rate", "#p_pickiness", "#p_tone"].forEach((id) =>
   $(id).addEventListener("input", explainPreset));
 $("#presetSelect").addEventListener("change", (e) => { editingPreset = e.target.value; fillPresetForm(); });
 $("#savePresetBtn").addEventListener("click", async () => {

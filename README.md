@@ -241,8 +241,8 @@ tab is in use; saving a different one stores it for later. Switching presets on 
 ### The timing settings
 
 These settings control **when** the host talks; the style prompt controls **what** it says. The Presets tab
-explains *Change needed*, *Chat share*, *Busy chat* and *Picky about speaking* right under each one, for the
-algorithm you picked.
+explains *Change needed*, *Chat share*, *Busy chat*, *Picky about speaking* and *Topics & tone* right under each
+one, for the algorithm you picked.
 
 **Look every (seconds)**
 How often the app takes a screenshot (of the OBS output, or of each feed). Taking a screenshot doesn't make the host
@@ -300,6 +300,22 @@ it gets one. Claude can always decide there's nothing worth saying; the log then
 
 It steers Claude's judgment, so it's a tendency rather than an exact number. *Say something after* always wins: when
 that time is up, the host says something whatever this is set to.
+
+**Topics & tone** (slider: Family-friendly · Open · Mature 18+, default Open)
+How openly the host talks about subjects some people find sensitive, and how it talks.
+
+| Level | What the host does |
+|---|---|
+| **Family-friendly** | Clean language. Politics, religion and other heated topics get a short, neutral reply or a change of subject. |
+| **Open** | Talks about whatever chat brings up (politics, religion, news, money, conflicts) directly and fairly, in casual language with the odd mild swear. |
+| **Mature (18+)** | Blunt opinions, strong language and dark humour; controversial topics head-on. |
+
+At every level the host never announces what it won't talk about and never repeats a refusal; if it skips a topic,
+it just answers something else. To give the host your own views (for example on what you cover), write them in the
+personality (Settings) or in the preset's style; it then speaks from them instead of staying neutral. Some limits
+stay at every level: no sexual content, no slurs or hate, no harassing or threatening real people (these come from
+Claude itself, and keep you within YouTube, Twitch and Kick rules). Even on Mature, Claude may occasionally pass on
+something extreme, but briefly and without a speech.
 
 **All together**, for example with Look every 5, Min silence 8, Say something after 10, Change 0.1: every 5 seconds the
 host looks at the screen; once it has been silent for 8 seconds, it speaks if the picture changed by 0.1 or more since

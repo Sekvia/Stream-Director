@@ -1,7 +1,7 @@
 //! Talking to Claude: builds the prompts and streams the reply word by word.
 
 use crate::algorithm::Action;
-use crate::config::{Pickiness, Preset, Settings};
+use crate::config::{Pickiness, Preset, Settings, Tone};
 use crate::events::ChatMessage;
 use crate::memory::SaidLine;
 use anyhow::{anyhow, Context};
@@ -60,6 +60,15 @@ pub fn silence_rule(p: Pickiness) -> String {
     }
 }
 
+/// What the host may talk about and how ("Topics & tone" in the preset).
+pub fn tone_rule(t: Tone) -> &'static str {
+    match t {
+        Tone::FamilyFriendly => "Keep it family-friendly: no swearing or crude jokes. If chat raises politics, religion or other heated topics, give at most a short, neutral reply, or move on to something else.",
+        Tone::Open => "Any topic chat brings up is fine: politics, religion, news, money, health, conflicts. Engage with it directly and fairly; if the personality or this stream's style gives your views, speak from them. Casual language is fine, with mild swearing now and then.",
+        Tone::Mature => "This is an 18+ stream. Be frank and opinionated: take on controversial topics head-on, and use strong language and dark humour when it fits. If the personality or this stream's style gives your views, argue from them. No sexual content.",
+    }
+}
+
 pub fn system_prompt(s: &Settings, p: &Preset) -> String {
     let cues = if s.emotion_cues {
         "You may put one emotion cue tag directly before the words it affects, chosen only from: [happy] [warm] [playful] [curious] [supportive] [concerned] [sad] [surprised] [angry] [neutral] [laughter]. Use them sparingly."
@@ -82,6 +91,8 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
 - YOUR chat is only the chat messages given to you in text. Any chat, comments or usernames visible on screen belong to the stream or page being shown; call it \"their chat\" or \"the comments\", never treat it as your viewers.\n\
 - Don't repeat what you said recently; move the conversation forward.\n\
 - Address chatters by their name when you answer them. Ignore spam and anything hateful; never repeat slurs.\n\
+- {tone}\n\
+- Never announce what you won't talk about, and never repeat a refusal or a \"let's not go there\". If you'd rather skip a topic, just respond to something else.\n\
 - Only state what you can see or know; never invent names, numbers or events, and attribute claims from chat (\"chat says...\"). Don't announce that you can't confirm things; just leave out what you don't know.\n\
 - {silence}{self_view}",
         host = s.host_prompt.trim(),
@@ -91,6 +102,7 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
         aim = (p.max_words * 2 / 3).max(8),
         cues = cues,
         silence = silence_rule(p.pickiness),
+        tone = tone_rule(p.tone),
         self_view = self_view,
     )
 }
@@ -342,6 +354,39 @@ mod tests {
     use super::*;
     use crate::config::builtin_presets;
     use crate::events::{LineSource, Platform};
+
+    #[test]
+    fn topics_and_tone_set_how_open_the_host_is() {
+        let s = Settings::default();
+        let mut p = builtin_presets()
+            .into_iter()
+            .find(|p| p.id == "browsing")
+            .unwrap();
+        assert_eq!(p.tone, Tone::Open); // built-in presets start at Open
+        let open = system_prompt(&s, &p);
+        assert!(open.contains("politics, religion") && open.contains("Engage with it directly"));
+        // Every level: no announcing or repeating refusals.
+        assert!(open.contains("never repeat a refusal"));
+        p.tone = Tone::FamilyFriendly;
+        let family = system_prompt(&s, &p);
+        assert!(family.contains("no swearing") && family.contains("never repeat a refusal"));
+        p.tone = Tone::Mature;
+        let mature = system_prompt(&s, &p);
+        assert!(
+            mature.contains("18+")
+                && mature.contains("strong language")
+                && mature.contains("No sexual content")
+        );
+        assert!(mature.contains("never repeat a refusal") && mature.contains("never repeat slurs"));
+        let old: Preset =
+            serde_json::from_str(r#"{"id":"x","name":"Old","max_words":30}"#).unwrap();
+        assert_eq!(old.tone, Tone::Open);
+        assert_eq!(serde_json::to_value(&p).unwrap()["tone"], "mature");
+        assert_eq!(
+            serde_json::to_value(Tone::FamilyFriendly).unwrap(),
+            "family_friendly"
+        );
+    }
 
     #[test]
     fn picky_about_speaking_changes_when_the_host_may_stay_silent() {
