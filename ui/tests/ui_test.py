@@ -88,6 +88,27 @@ with sync_playwright() as p:
     pg.click("button[data-tab=presets]"); pg.select_option("#presetSelect", "protest"); pg.wait_for_timeout(100)
     pg.click("#savePresetBtn"); pg.wait_for_timeout(100)
     pg.screenshot(path="/tmp/ui_presets.png")
+
+    # Sliders: values show, help follows the algorithm, saves are numbers.
+    pg.select_option("#presetSelect", "browsing"); pg.wait_for_timeout(100)
+    check(pg.input_value("#p_change_threshold") == "0.15", f"change slider shows the preset value ({pg.input_value('#p_change_threshold')})")
+    check("40% chat" in pg.inner_text("#v_chat_weight"), f"chat share shown as percent ({pg.inner_text('#v_chat_weight')})")
+    check("busy chat pushes it up" in pg.inner_text("#h_chat_weight"), "Adaptive explains the moving chat share")
+    pg.fill("#p_change_threshold", "0.3"); pg.fill("#p_chat_weight", "0.6"); pg.wait_for_timeout(50)
+    check("relaxed" in pg.inner_text("#v_change_threshold"), f"change label follows the slider ({pg.inner_text('#v_change_threshold')})")
+    check("60% chat" in pg.inner_text("#v_chat_weight"), "chat label follows the slider")
+    pg.click("#savePresetBtn"); pg.wait_for_timeout(100)
+    saves = [c for c in pg.evaluate("window.__calls") if c[0] == "save_settings"]
+    saved = next(x for x in saves[-1][1]["settings"]["presets"] if x["id"] == "browsing")
+    check(saved["change_threshold"] == 0.3 and saved["chat_weight"] == 0.6,
+          f"slider values saved as numbers ({saved['change_threshold']!r}, {saved['chat_weight']!r})")
+    pg.select_option("#p_algorithm", "screen_first"); pg.wait_for_timeout(50)
+    check("Not used by Screen first" in pg.inner_text("#h_chat_weight"), "Screen first says chat share isn't used")
+    check("Only used by Adaptive" in pg.inner_text("#h_chat_busy_rate"), "busy chat explains when it is used")
+    pg.select_option("#p_algorithm", "feed_rotation"); pg.wait_for_timeout(50)
+    check("Not used by Feed rotation" in pg.inner_text("#h_change_threshold"), "Feed rotation says change isn't used")
+    pg.select_option("#presetSelect", "browsing"); pg.wait_for_timeout(50)  # back to the saved values
+    pg.screenshot(path="/tmp/ui_presets_sliders.png", full_page=True)
     pg.click("button[data-tab=settings]"); pg.wait_for_timeout(100)
     pg.click("#settingsForm button[type=submit]"); pg.wait_for_timeout(200)
     pg.screenshot(path="/tmp/ui_settings.png", full_page=True)

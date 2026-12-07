@@ -3,6 +3,12 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.3.3
+
+- New look: Stream Director has its own logo, on the app window, the taskbar, the tray, the installer and the desktop shortcut. The app's highlight colour now matches it.
+- Presets tab: *Change needed to react* and *Chat share target* are now sliders. Under each one, a short explanation tells you what it does with the algorithm you picked, and says so when an algorithm doesn't use it. Chat share shows as a percentage (e.g. 40% chat · 60% screen).
+- The README on GitHub now has the logo and screenshots of every tab.
+
 ## 0.3.2
 
 - YouTube: enter your channel once (e.g. `@yourchannel`) instead of a new video link every stream. When you press Start, the app finds your live stream by itself, waits if you're not live yet, and follows you to your next stream.

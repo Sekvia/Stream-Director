@@ -1,6 +1,6 @@
-# Stream Director
+<p align="center"><img src="branding/logo-wordmark.png" alt="Stream Director" width="440"></p>
 
-**An AI co-host for your live streams and recordings.**
+<p align="center"><b>An AI co-host for your live streams and recordings.</b></p>
 
 Stream Director puts an AI version of you (or any character) in a corner of your OBS scene. It watches what is on
 your stream and reads your live chat, decides when to say something and what, writes the line with Claude, and your
@@ -11,6 +11,10 @@ your stream and reads your live chat, decides when to say something and what, wr
 - Different styles for different streams (presets), each fully editable
 - Optional co-host mode: talk to it through your microphone and it answers you
 - Runs as a normal Windows app with a tray icon; your API keys are kept in Windows Credential Manager
+
+![The Live tab while streaming: the host's lines on the left, YouTube, Twitch and Kick chat on the right](docs/screenshots/live.png)
+
+*More screenshots: [Presets](#presets-how-the-host-decides-when-to-talk) · [Multi-view and Feeds](#watching-several-feeds-multi-view) · [OBS setup](#4-put-the-host-in-your-scene-obs-setup-tab) · [Settings](#1-api-keys-settings-tab). All screenshots use made-up test data.*
 
 ---
 
@@ -106,6 +110,12 @@ Paste each key and press **Save**, then **Test**:
 - **OBS WebSocket password**: see step 3.
 - **YouTube Data API key**: only if you want YouTube chat.
 
+<details><summary>Screenshot: the Settings tab</summary>
+
+![Settings tab: API keys, Anam avatar, host personality, Claude models, chat channels, OBS and updates](docs/screenshots/settings.png)
+
+</details>
+
 ### 2. Your Anam persona (Settings › Anam avatar)
 
 - **Persona ID**: in Anam Lab, open your persona and copy its ID.
@@ -122,6 +132,8 @@ If OBS runs on the same PC, leave Host `127.0.0.1` and Port `4455`.
 
 Copy one of the overlay URLs and add it to OBS: **Sources › + › Browser**, paste the URL, set the size, and tick
 **Control audio via OBS** (so the host's voice goes into your stream mix). Drag it into a corner.
+
+![OBS setup tab: overlay URLs for each look with Copy buttons](docs/screenshots/obs-setup.png)
 
 | Look | What it is | Suggested size |
 |---|---|---|
@@ -190,6 +202,8 @@ host's personality), an **algorithm** (how to choose between talking about the s
 
 Edit any preset in the **Presets** tab. **Duplicate** makes your own copy; **Reset to default** restores a built-in one.
 
+![Presets tab: algorithm, style, timing, and sliders for change and chat share with explanations](docs/screenshots/presets.png)
+
 ### The algorithms
 
 | Algorithm | How it decides |
@@ -202,7 +216,8 @@ Edit any preset in the **Presets** tab. **Duplicate** makes your own copy; **Res
 
 ### The timing settings
 
-These six settings control **when** the host talks; the style prompt controls **what** it says.
+These six settings control **when** the host talks; the style prompt controls **what** it says. The Presets tab
+explains *Change needed*, *Chat share* and *Busy chat* right under each one, for the algorithm you picked.
 
 **Look every (seconds)**
 How often the app takes a screenshot (of the OBS output, or of each feed). Taking a screenshot doesn't make the host
@@ -220,7 +235,7 @@ the host says something anyway: a "filler" (a detail on screen, a thought, a jok
 something happens. Example: with *Min silence* 8 and *Say something after* 10, the host talks almost non-stop with
 8–10 seconds between lines. For a calmer co-host, use 30–60.
 
-**Change needed to react (0–1)**
+**Change needed to react** (slider, 0–0.5, shown as a number and a word like *sensitive* or *relaxed*)
 How different the picture must be from **when the host last talked about it** before it counts as "something happened".
 The app compares a tiny greyscale copy of each screenshot:
 
@@ -234,15 +249,16 @@ The app compares a tiny greyscale copy of each screenshot:
 It is measured against the moment the host last commented, not the previous screenshot, so slow changes add up until
 they cross the line. Watch the feed meters on the Live tab for a minute to see what your content usually scores.
 
-**Chat share target (0–1)**
-When there are unanswered chat messages, roughly what share of the host's lines go to chat. 0.4 = about 4 of every 10
-lines answer chat, the rest are about the screen. It looks at the last 8 lines to keep the balance. Only matters when
+**Chat share target** (slider, shown as a percentage: *40% chat · 60% screen*)
+When there are unanswered chat messages, roughly what share of the host's lines go to chat. 40% = about 4 of every 10
+lines answer chat, the rest are about the screen. Used by **Balanced**, **Adaptive** and **Feed rotation**; *Screen first*
+and *Chat first* ignore it because they always put one side first. It looks at the last 8 lines to keep the balance. Only matters when
 chat has something to answer; with no chat, every line is about the screen.
 
 **Busy chat = messages/min**
 Only used by **Adaptive** and **Feed rotation**. The chat speed you consider "busy". The chat share scales with it:
-with a target of 0.4 and busy = 20, a chat of 20 messages/min gets 0.4; 40+ messages/min gets up to 0.6 (at most 1.5×
-the target); 5 messages/min or less gets 0.1 (at least ¼ of the target). A quiet chat gets an occasional answer; a
+with a target of 40% and busy = 20, a chat of 20 messages/min gets 40%; 30+ messages/min gets up to 60% (at most 1.5×
+the target); 5 messages/min or less gets 10% (at least ¼ of the target). A quiet chat gets an occasional answer; a
 lively chat pulls the host in more.
 
 **All together**, for example with Look every 5, Min silence 8, Say something after 10, Change 0.1: every 5 seconds the
@@ -284,6 +300,10 @@ preset with **Look at: Feeds**, like *Protest multi-view*:
 The app captures each window directly through Windows (on any monitor). Windows must stay open and not minimized.
 When the host talks about one feed, it gets that feed in full size plus small overview images of the others, so it can
 compare. The feed meters on the Live tab show each feed's change and whether it could be captured.
+
+![Live tab in multi-view: a meter per feed, bridge lines that tie chat to a feed](docs/screenshots/live-multiview.png)
+
+![Feeds tab: six browser windows with on-air labels](docs/screenshots/feeds.png)
 
 ## Chat
 

@@ -180,17 +180,74 @@ $$(".chatToggles [data-platform] input").forEach((box) => box.addEventListener("
 function fillPresetForm() {
   const p = S.presets.find((x) => x.id === editingPreset);
   if (!p) return;
+  // A hand-edited value above the slider's normal range still shows (and saves) as it is.
+  $("#p_change_threshold").max = Math.max(0.5, p.change_threshold || 0);
   for (const f of PRESET_FIELDS) $("#p_" + f).value = p[f];
   $("#delPresetBtn").disabled = BUILTIN.includes(p.id);
   $("#resetPresetBtn").disabled = !BUILTIN.includes(p.id);
+  explainPreset();
 }
 function readPresetForm(p) {
   for (const f of PRESET_FIELDS) {
     const el = $("#p_" + f);
-    p[f] = el.type === "number" ? parseFloat(el.value || "0") : el.value;
+    p[f] = el.type === "number" || el.type === "range" ? parseFloat(el.value || "0") : el.value;
   }
   p.max_words = Math.round(p.max_words);
 }
+
+// Plain-language help under the sliders; follows the chosen algorithm and the slider positions.
+function changeLevel(v) {
+  if (v < 0.04) return "very sensitive";
+  if (v < 0.1) return "sensitive";
+  if (v < 0.2) return "moderate";
+  if (v < 0.35) return "relaxed";
+  return "only big changes";
+}
+function explainPreset() {
+  const algo = $("#p_algorithm").value;
+  const change = parseFloat($("#p_change_threshold").value || "0");
+  const share = parseFloat($("#p_chat_weight").value || "0");
+  const busy = parseFloat($("#p_chat_busy_rate").value || "0") || 20;
+  const pct = Math.round(share * 100);
+  const adaptive = algo === "adaptive" || algo === "feed_rotation";
+
+  for (const el of $$(".sliders input[type=range]")) {
+    const fill = ((parseFloat(el.value) - parseFloat(el.min)) / (parseFloat(el.max) - parseFloat(el.min))) * 100;
+    el.style.setProperty("--fill", fill + "%");
+  }
+  $("#v_change_threshold").textContent = `${change.toFixed(2)} · ${changeLevel(change)}`;
+  $("#v_chat_weight").textContent = `${pct}% chat · ${100 - pct}% screen`;
+
+  const what = "Every time it looks, the host compares the picture with how it looked the last time it talked "
+    + "about it (0 = identical, 1 = completely different). ";
+  $("#h_change_threshold").textContent = algo === "feed_rotation"
+    ? what + "Not used by Feed rotation: it always talks about the feed that changed most or hasn't been "
+      + "mentioned for longest."
+    : what + "When the difference passes this level, something happened worth a comment. Small movement "
+      + "(the mouse, a little animation) scores about 0.05, a playing video or scrolling 0.1–0.3, a new page "
+      + "or scene switch 0.5 or more. Slow changes add up until they cross the line."
+      + (algo === "chat_first" ? " In Chat first, chat always goes first; the screen only gets a turn when it changed this much." : "");
+
+  if (algo === "screen_first" || algo === "chat_first") {
+    $("#h_chat_weight").textContent = `Not used by ${algo === "screen_first" ? "Screen first" : "Chat first"}: `
+      + "that algorithm always puts the " + (algo === "screen_first" ? "screen" : "chat")
+      + " first. Pick Balanced or Adaptive to control the mix.";
+  } else {
+    $("#h_chat_weight").textContent = `How many of the host's lines should be about chat. At ${pct}%, about `
+      + `${Math.round(share * 8)} of every 8 lines answer chat (when there is chat worth answering) and the rest `
+      + "are about the screen. Quiet chat never forces chat lines."
+      + (adaptive ? " This is the starting point: busy chat pushes it up, quiet chat pulls it down." : "")
+      + (algo === "feed_rotation" ? " Chat turns are bridges: a chat message tied to what's on a feed." : "");
+  }
+
+  $("#h_chat_busy_rate").textContent = adaptive
+    ? `At ${busy} messages a minute the host aims for exactly ${pct}% chat. Busier chat raises that (up to `
+      + `${Math.min(95, Math.round(pct * 1.5))}% at ${busy * 1.5}+/min), quieter chat lowers it (down to `
+      + `${Math.round(pct * 0.25)}%).`
+    : "Only used by Adaptive and Feed rotation, which give chat more turns when it gets busy.";
+}
+["#p_algorithm", "#p_change_threshold", "#p_chat_weight", "#p_chat_busy_rate"].forEach((id) =>
+  $(id).addEventListener("input", explainPreset));
 $("#presetSelect").addEventListener("change", (e) => { editingPreset = e.target.value; fillPresetForm(); });
 $("#savePresetBtn").addEventListener("click", async () => {
   readPresetForm(S.presets.find((x) => x.id === editingPreset));
