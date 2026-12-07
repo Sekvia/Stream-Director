@@ -443,6 +443,7 @@ The Avatar chip on the Live tab shows the time left in the current session.
   PC and on to Anam for speech-to-text. Stream Director doesn't record or save it.
 - The **overlay server** only listens on your own PC (`127.0.0.1`) and requires the random key in the overlay URL.
 - Settings are stored in `%APPDATA%\com.sekvia.streamdirector\settings.json`.
+- Found a security problem? Please report it privately: see [SECURITY.md](SECURITY.md).
 
 ## Troubleshooting
 
