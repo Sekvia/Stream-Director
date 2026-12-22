@@ -20,6 +20,7 @@ obws = "0.15"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
+icu_normalizer = "2"
 rand = "0.9"
 keyring = { version = "3", features = ["windows-native", "linux-native"] }
 

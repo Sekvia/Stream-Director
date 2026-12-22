@@ -25,12 +25,19 @@ fn sse(text_pieces: &[&str]) -> String {
 static ALWAYS_SKIP_REQUESTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// Requests from the username test (its host prompt contains NAMETEST).
+static NAME_REQUESTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 async fn mock_claude(body: String) -> ([(axum::http::HeaderName, &'static str); 1], String) {
     if body.contains("ALWAYSSKIP") {
         ALWAYS_SKIP_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
     let reply = if body.contains("SKIPTEST") || body.contains("ALWAYSSKIP") {
         sse(&["[SK", "IP]"])
+    } else if body.contains("NAMETEST") {
+        NAME_REQUESTS.lock().unwrap().push(body);
+        // The host reads the full username off the screen, split over several pieces.
+        sse(&["Good point, Ivan", "_BG", "1987", "! Thanks, Ivan_BG1987"])
     } else {
         sse(&["Hello ", "chat, ", "**nice** to ", "see you!"])
     };
@@ -461,6 +468,90 @@ async fn a_host_with_nothing_to_say_backs_off_and_says_so() {
     assert!(next_cmd(&mut ws, Duration::from_millis(200))
         .await
         .is_none());
+    d.stop();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A chat message from "Ivan_BG1987": Claude never sees the numbers, and if the host says the full
+/// username anyway, the avatar still only gets "Ivan".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn usernames_are_spoken_without_numbers() {
+    use axum::extract::Query;
+    use axum::routing::get;
+    use axum::Json;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    let messages = |Query(q): Query<HashMap<String, String>>| async move {
+        // The first page is history the app skips; the message comes after it.
+        let items = if q.get("pageToken").map(String::as_str) == Some("p1") {
+            json!([{"snippet": {"displayMessage": "@xX_Sl4yer_Xx is this a new camera?"},
+                    "authorDetails": {"displayName": "@Ivan_BG1987"}}])
+        } else {
+            json!([])
+        };
+        let next = if q.contains_key("pageToken") {
+            "p2"
+        } else {
+            "p1"
+        };
+        Json(json!({"items": items, "nextPageToken": next, "pollingIntervalMillis": 1}))
+    };
+    let videos = || async {
+        Json(
+            json!({"items": [{"id": "livestream1", "snippet": {"liveBroadcastContent": "live"},
+            "liveStreamingDetails": {"activeLiveChatId": "chat-1"}}]}),
+        )
+    };
+    let app = Router::new()
+        .route("/videos", get(videos))
+        .route("/liveChat/messages", get(messages));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    std::env::set_var("SD_YOUTUBE_API", format!("http://127.0.0.1:{port}"));
+    std::env::set_var("SD_YOUTUBE_POLL_MS", "100");
+    std::env::set_var("SD_SECRET_YOUTUBE_API_KEY", "test-key");
+
+    let (d, mut ws, dir) = setup(|s| {
+        s.host_prompt = "NAMETEST".into();
+        s.active_preset = "just_chatting".into();
+        s.youtube_video = "livestream1".into();
+        s.chat_youtube = true;
+    })
+    .await;
+    let mut ui = d.subscribe();
+    d.start().unwrap();
+    expect(&mut ws, "start_session", Duration::from_secs(3)).await;
+    send(&mut ws, serde_json::json!({"type": "session_started"})).await;
+
+    let start = expect(&mut ws, "say_start", Duration::from_secs(15)).await;
+    let mut said = String::new();
+    loop {
+        let c = next_cmd(&mut ws, Duration::from_secs(5)).await.unwrap();
+        match c["type"].as_str().unwrap() {
+            "say_chunk" => said.push_str(c["text"].as_str().unwrap()),
+            "say_end" => break,
+            _ => {}
+        }
+    }
+    assert!(start["id"].is_string());
+    assert_eq!(said, "Good point, Ivan! Thanks, Ivan");
+
+    let requests = NAME_REQUESTS.lock().unwrap().join("\n");
+    assert!(
+        requests.contains("- Ivan (YouTube): Slayer is this a new camera?"),
+        "{requests}"
+    );
+    assert!(!requests.contains("1987") && !requests.contains("Sl4yer"));
+
+    // The app window still shows who really wrote it.
+    let mut full_name_in_app = false;
+    while let Ok(ev) = ui.try_recv() {
+        full_name_in_app |= serde_json::to_string(&ev).unwrap().contains("Ivan_BG1987");
+    }
+    assert!(full_name_in_app);
+
     d.stop();
     std::fs::remove_dir_all(dir).ok();
 }

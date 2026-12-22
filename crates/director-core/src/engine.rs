@@ -9,6 +9,7 @@ use crate::config::{FeedKind, LookTarget, Preset, Settings};
 use crate::events::*;
 use crate::memory::Memory;
 use crate::mic;
+use crate::names::NameGuard;
 use crate::secrets::{self, SecretKey};
 use crate::session::{ClockAction, SessionClock};
 use std::collections::VecDeque;
@@ -923,7 +924,8 @@ async fn run(inner: Arc<Inner>, mut cmd_rx: mpsc::UnboundedReceiver<EngineCmd>) 
                     focus: plan.focus,
                     text_started: text_started.clone(),
                 });
-                spawn_line(inner.clone(), id, plan.source, plan.request, settings.emotion_cues, settings.dry_run, done_tx.clone(), text_started);
+                let names = NameGuard::new(&memory.chat);
+                spawn_line(inner.clone(), id, plan.source, plan.request, settings.emotion_cues, settings.dry_run, done_tx.clone(), text_started, names);
             }
         }
     }
@@ -1113,6 +1115,7 @@ fn spawn_line(
     dry_run: bool,
     done_tx: mpsc::UnboundedSender<LineDone>,
     text_started: Arc<AtomicBool>,
+    names: NameGuard,
 ) {
     tokio::spawn(async move {
         let Some(key) = secrets::get(SecretKey::Anthropic) else {
@@ -1131,6 +1134,8 @@ fn spawn_line(
         let mut skipped = false;
         let mut latency = None;
         let mut cleaner = SpeechCleaner::new(allow_cues);
+        // Swaps full usernames (read off the screen) for the short name, word by word.
+        let mut guard = names;
 
         let mut emit_text =
             |chunk: &str, spoken: &mut String, started: &mut bool, latency: &mut Option<u64>| {
@@ -1169,7 +1174,8 @@ fn spawn_line(
                 return;
             }
             if started {
-                emit_text(piece, &mut spoken, &mut started, &mut latency);
+                let piece = guard.push(piece);
+                emit_text(&piece, &mut spoken, &mut started, &mut latency);
                 return;
             }
             // Hold back the first few characters until we know it isn't "[SKIP]".
@@ -1180,7 +1186,7 @@ fn spawn_line(
             } else if head.len() >= SKIP_TOKEN.len() || !SKIP_TOKEN.starts_with(head) {
                 let buffered = std::mem::take(&mut pending);
                 emit_text(
-                    buffered.trim_start(),
+                    &guard.push(buffered.trim_start()),
                     &mut spoken,
                     &mut started,
                     &mut latency,
@@ -1191,7 +1197,12 @@ fn spawn_line(
 
         if !started && !skipped && !pending.trim().is_empty() {
             let buffered = std::mem::take(&mut pending);
-            emit_text(buffered.trim(), &mut spoken, &mut started, &mut latency);
+            let text = guard.push(buffered.trim());
+            emit_text(&text, &mut spoken, &mut started, &mut latency);
+        }
+        if started {
+            let last_word = guard.finish();
+            emit_text(&last_word, &mut spoken, &mut started, &mut latency);
         }
         if started && !dry_run {
             let _ = inner

@@ -3,6 +3,13 @@
 The newest version is at the top. The section for a version is shown in the app's update banner and on the
 GitHub release, so write it for users.
 
+## 0.4.5
+
+- The host now says chatters' names the way a streamer would: no numbers or symbols, and only part of the name if it's long. `Ivan_BG1987` becomes "Ivan", `xX_Sl4yer_Xx` becomes "Slayer". The app shortens the name before the host ever sees it, so it no longer depends on instructions in the preset.
+- If a name can't be said at all (like `user8472910`), the host answers without a name.
+- Names mentioned inside chat messages are shortened too. The chat log in the app still shows full names.
+- If you added your own instructions about names or numbers to a preset, you can remove them.
+
 ## 0.4.4
 
 - New preset setting, *Topics & tone*: Family-friendly (clean, heated topics kept short), Open (the default: talks about whatever chat brings up, politics and religion included, directly and fairly) or Mature 18+ (blunt opinions, strong language, dark humour). Each preset has its own.

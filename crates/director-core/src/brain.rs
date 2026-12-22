@@ -4,6 +4,7 @@ use crate::algorithm::Action;
 use crate::config::{Pickiness, Preset, Settings, Tone};
 use crate::events::ChatMessage;
 use crate::memory::SaidLine;
+use crate::names;
 use anyhow::{anyhow, Context};
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
@@ -90,7 +91,7 @@ pub fn system_prompt(s: &Settings, p: &Preset) -> String {
 - Don't end every line with a question. Ask the audience something only now and then, when it's natural.\n\
 - YOUR chat is only the chat messages given to you in text. Any chat, comments or usernames visible on screen belong to the stream or page being shown; call it \"their chat\" or \"the comments\", never treat it as your viewers.\n\
 - Don't repeat what you said recently; move the conversation forward.\n\
-- Address chatters by their name when you answer them. Ignore spam and anything hateful; never repeat slurs.\n\
+- Address chatters by their name when you answer them, exactly as short as it's given to you: never add numbers, symbols or a surname, even if you see the full username on screen. If the name is \"a viewer\", answer without a name. Any other username you mention: say only the natural, easy part, never digits or symbols. Ignore spam and anything hateful; never repeat slurs.\n\
 - {tone}\n\
 - Never announce what you won't talk about, and never repeat a refusal or a \"let's not go there\". If you'd rather skip a topic, just respond to something else.\n\
 - Only state what you can see or know; never invent names, numbers or events, and attribute claims from chat (\"chat says...\"). Don't announce that you can't confirm things; just leave out what you don't know.\n\
@@ -125,11 +126,17 @@ pub struct PromptContext<'a> {
 fn chat_lines(msgs: &[&ChatMessage]) -> String {
     msgs.iter()
         .map(|m| {
+            // Claude only gets names the host can say; the raw username never reaches it.
+            let name = names::spoken_name(&m.author).unwrap_or_else(|| "a viewer".into());
+            let hint = if names::is_long(&name) {
+                "; long name, say only a short, natural part of it"
+            } else {
+                ""
+            };
             format!(
-                "- {} ({}): {}",
-                m.author,
+                "- {name} ({}{hint}): {}",
                 m.platform.label(),
-                m.text.replace('\n', " ")
+                names::shorten_mentions(&m.text).replace('\n', " ")
             )
         })
         .collect::<Vec<_>>()
@@ -473,6 +480,32 @@ mod tests {
         assert!(u.contains("Ivan (YouTube): that's Sofia"));
         assert!(u.contains("Comment on Sofia (@a)"));
         assert!(u.contains("Big crowd on feed two"));
+    }
+
+    #[test]
+    fn chat_names_are_shortened_before_claude_sees_them() {
+        let msg = |author: &str, text: &str| ChatMessage {
+            id: 1,
+            platform: Platform::Kick,
+            author: author.into(),
+            text: text.into(),
+            at: 1.0,
+        };
+        let a = msg("Ivan_BG1987", "@xX_Sl4yer_Xx no way");
+        let b = msg("@user-ab1cd2ef3g", "nice stream");
+        let c = msg("crazybulgarianguy88", "hello");
+        let lines = chat_lines(&[&a, &b, &c]);
+        assert_eq!(
+            lines,
+            "- Ivan (Kick): Slayer no way\n\
+             - a viewer (Kick): nice stream\n\
+             - Crazybulgarianguy (Kick; long name, say only a short, natural part of it): hello"
+        );
+        // The running summary uses the same short names, so they don't come back through memory.
+        let sum = summary_request(&Settings::default(), &[], &[&a], "");
+        assert!(sum.text.contains("- Ivan (Kick)") && !sum.text.contains("1987"));
+        let sys = system_prompt(&Settings::default(), &builtin_presets()[0]);
+        assert!(sys.contains("never add numbers"));
     }
 
     #[test]

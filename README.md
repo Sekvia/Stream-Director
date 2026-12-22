@@ -338,9 +338,14 @@ avoid. **Language** sets the language it speaks (per stream). **Emotion cues** l
 like `[happy]` or `[laughter]` (only useful if your avatar model supports them).
 
 Rules the host always follows: lines are short and spoken (no lists or formatting); it varies how it starts lines and
-doesn't repeat itself; it addresses chatters by name; it ignores spam and hate; it only states what it can see or knows,
+doesn't repeat itself; it addresses chatters by a short, natural name (see below); it ignores spam and hate; it only states what it can see or knows,
 never invents names, numbers or events, and says "chat says…" for claims from chat. Chat or comments visible *inside*
 the picture (e.g. another streamer's chat) are treated as that stream's chat, not your viewers.
+
+**How names are said**: the app turns usernames into something a person would say, so you don't need instructions for
+it. Numbers and symbols are dropped, long names are cut to the first part, and digits used as letters are read as
+letters: `Ivan_BG1987` → "Ivan", `maria_petrova_official` → "Maria", `xX_Sl4yer_Xx` → "Slayer". When nothing in the name
+can be said (`user8472910`), the host answers without a name. The Live tab still shows the full names.
 
 ## Watching several feeds (multi-view)
 
